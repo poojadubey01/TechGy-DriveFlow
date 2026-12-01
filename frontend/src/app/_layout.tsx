@@ -8,11 +8,13 @@ import { PlusJakartaSans_700Bold } from '@expo-google-fonts/plus-jakarta-sans/70
 import { useFonts } from 'expo-font';
 import { type ErrorBoundaryProps, Stack, useRootNavigationState, useSegments } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
+import * as SystemUI from 'expo-system-ui';
 import { useEffect, useRef } from 'react';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { CrashScreen } from '@/components/CrashScreen';
+import { DECK_FONTS } from '@/data/deckDesign';
 import { useSession } from '@/data/session';
 import { goAfterSignIn, resetTo } from '@/lib/nav';
 import { restoreSession } from '@/services/auth';
@@ -20,6 +22,8 @@ import { usePushTaps } from '@/services/push';
 import { colors } from '@/theme/tokens';
 
 SplashScreen.preventAutoHideAsync().catch(() => undefined);
+// The window behind every screen is the app's light canvas, never black, while screens slide.
+SystemUI.setBackgroundColorAsync(colors.canvas).catch(() => undefined);
 
 /** Any screen that crashes shows a friendly 'Something went wrong' page with Try again. */
 export function ErrorBoundary(props: ErrorBoundaryProps) {
@@ -63,6 +67,8 @@ export default function RootLayout() {
     PlusJakartaSans_500Medium,
     PlusJakartaSans_600SemiBold,
     PlusJakartaSans_700Bold,
+    // Serif title faces Claude can choose for a deck.
+    ...DECK_FONTS,
   });
 
   const { status } = useSession();

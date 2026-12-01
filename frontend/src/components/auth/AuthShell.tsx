@@ -54,7 +54,7 @@ export function AuthShell({ title, subtitle, eyebrow, noBack, children, footer }
           <View style={{ width: 44 }} />
         </View>
 
-        <FadeEdges start={16} end={20}>
+        <FadeEdges start={16} end={20} backdrop={{ color: colors.canvas, blobs: BLOBS }}>
         <ScrollView
           className="flex-1"
           contentContainerStyle={{ paddingHorizontal: 24, paddingTop: 28, paddingBottom: 24, flexGrow: 1 }}

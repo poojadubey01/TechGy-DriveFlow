@@ -1,7 +1,8 @@
 import sharp from 'sharp';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
-import { call, makeApp, newUser, type TestApp, withDrive } from './helpers.js';
+import { analyzePhotos } from '../src/services/sync.js';
+import { call, FakePhotoAi, makeApp, newUser, type TestApp, withDrive } from './helpers.js';
 
 let t: TestApp;
 beforeAll(async () => {
@@ -127,19 +128,43 @@ describe('clients and photos', () => {
     });
   });
 
-  it('proposes photos for the chat’s “which photos?” answers', async () => {
-    const interiors = await call(t.app, 'POST', `/clients/${highrize}/pick-photos`, { token, body: { choice: 'Interiors' } });
-    expect(interiors.body.photos).toHaveLength(4);
-    expect(interiors.body.note).toBeNull();
+  it('proposes photos for the chat’s “which photos?” answers, never mixing kinds', async () => {
+    const pick = async (choice: string) => (await call(t.app, 'POST', `/clients/${highrize}/pick-photos`, { token, body: { choice } })).body;
+    const names = (body: { photos: { name: string }[] }) => body.photos.map((p) => p.name);
 
-    const night = await call(t.app, 'POST', `/clients/${highrize}/pick-photos`, { token, body: { choice: 'evening shots' } });
-    expect(night.body.photos[0].name).toBe('villas-night.jpg');
-    expect(night.body.photos).toHaveLength(4);
-    expect(night.body.note).toBe('I found only 1 night shot, so I added some of your best photos.');
+    const interiors = await pick('Interiors');
+    expect(names(interiors)).toEqual(['highrize-living.jpg', 'highrize-dining.jpg', 'highrize-suite.jpg', 'highrize-kitchen.jpg']);
+    expect(interiors.note).toBeNull();
 
-    const vague = await call(t.app, 'POST', `/clients/${highrize}/pick-photos`, { token, body: { choice: 'something nice' } });
-    expect(vague.body.photos).toHaveLength(7);
-    expect(vague.body.note).toMatch(/couldn’t match/);
+    // Every outside view (the night shot too), daytime first. No interiors.
+    const exteriors = await pick('Exteriors');
+    expect(names(exteriors)).toEqual(['highrize.jpg', 'vijetha-pool.jpg', 'villas-night.jpg']);
+    expect(exteriors.note).toBeNull();
+    expect(exteriors.photos[1]).toMatchObject({ scene: 'exterior', night: false, subject: 'swimming pool', analysis: 'rules' });
+
+    const night = await pick('evening shots');
+    expect(names(night)).toEqual(['villas-night.jpg']);
+    expect(night.note).toBe('I found only 1 matching photo, so the slides will repeat it.');
+
+    expect(names(await pick('the pool'))).toEqual(['vijetha-pool.jpg']);
+
+    const vague = await pick('something nice');
+    expect(vague.photos).toHaveLength(7);
+    expect(vague.note).toMatch(/couldn’t match/);
+  });
+
+  it('keeps a kind set by hand for picking, until it is cleared', async () => {
+    const suite = (await call(t.app, 'GET', `/clients/${highrize}`, { token })).body.photos.find((p: { name: string }) => p.name === 'highrize-suite.jpg');
+    // The suite's photo is really its balcony view: marked as an exterior, it joins the exteriors.
+    expect((await call(t.app, 'PATCH', `/photos/${suite.id}`, { token, body: { kind: 'exterior' } })).body).toMatchObject({ kind: 'exterior', scene: 'exterior', night: false });
+    await call(t.app, 'POST', '/drive/sync', { token });
+    const exteriors = (await call(t.app, 'POST', `/clients/${highrize}/pick-photos`, { token, body: { choice: 'Exteriors' } })).body.photos;
+    expect(exteriors.map((p: { name: string }) => p.name)).toContain('highrize-suite.jpg');
+    // Cleared: back to automatic, and the next sync labels it from its name again.
+    await call(t.app, 'PATCH', `/photos/${suite.id}`, { token, body: { kind: null } });
+    await call(t.app, 'POST', '/drive/sync', { token });
+    const again = (await call(t.app, 'GET', `/clients/${highrize}`, { token })).body.photos.find((p: { name: string }) => p.name === 'highrize-suite.jpg');
+    expect(again).toMatchObject({ kind: 'interior', scene: 'interior', subject: 'bedroom', analysis: 'rules' });
   });
 
   it('serves photo bytes through its signed URL, or to the owner with no signature', async () => {
@@ -249,5 +274,126 @@ describe('background sync', () => {
     expect(note).toMatchObject({ title: '1 new photo in Google Drive', body: 'Added to Projects / Vijetha Vaibhogam' });
     expect((await call(t.app, 'GET', '/drive', { token: u.token })).body.lastSync).not.toBe(hourAgo.toISOString());
     t.mockDrive.removeImage(added);
+  });
+});
+
+describe('photo analysis with Claude', () => {
+  let a: TestApp;
+  let ai: FakePhotoAi;
+  let token: string;
+  let highrize: string;
+  const photosOf = async (clientId: string) =>
+    Object.fromEntries(((await call(a.app, 'GET', `/clients/${clientId}`, { token })).body.photos as { name: string }[]).map((p) => [p.name, p])) as Record<string, any>;
+  const pick = async (choice: string) => (await call(a.app, 'POST', `/clients/${highrize}/pick-photos`, { token, body: { choice } })).body;
+  const names = (body: { photos: { name: string }[] }) => body.photos.map((p) => p.name);
+
+  beforeAll(async () => {
+    // Claude sees what the file names don't say: the "suite" photo is its terrace, and the
+    // "villas-night" shot is the lobby lit up at night.
+    ai = new FakePhotoAi(
+      {
+        'highrize-suite.jpg': { scene: 'exterior', night: false, subject: 'terrace', caption: 'Terrace with lounge chairs', tags: ['terrace', 'view'] },
+        'villas-night.jpg': { scene: 'interior', night: true, subject: 'lobby', caption: 'The lobby lit up at night', tags: ['lobby'] },
+        'vijetha-pool.jpg': { scene: 'exterior', night: false, subject: 'swimming pool', caption: 'Pool with sun loungers', tags: ['pool', 'water'] },
+      },
+      new Set(['highrize-kitchen.jpg']),
+    );
+    a = await makeApp({}, { photoAi: ai });
+    const u = await newUser(a);
+    token = u.token;
+    highrize = (await withDrive(a, token)).byName('Highrize Villas').id;
+    // The sync started the analysis in the background: this waits for that run.
+    await analyzePhotos(a.app.ctx, u.user.id, a.mockDrive);
+  });
+  afterAll(async () => a.close());
+
+  it('labels every photo by looking at it', async () => {
+    // Every photo of every client, except the copies of the one that fails.
+    const all = await Promise.all(((await call(a.app, 'GET', '/clients', { token })).body.clients as { id: string }[]).map((c) => photosOf(c.id)));
+    const names = all.flatMap((byName) => Object.keys(byName));
+    expect(names).toHaveLength(28);
+    expect(ai.analyzed).toHaveLength(names.filter((n) => n !== 'highrize-kitchen.jpg').length);
+    expect(ai.analyzed).not.toContain('highrize-kitchen.jpg');
+    const p = await photosOf(highrize);
+    expect(p['highrize-suite.jpg']).toMatchObject({ kind: 'exterior', scene: 'exterior', night: false, subject: 'terrace', caption: 'Terrace with lounge chairs', tags: ['terrace', 'view'], analysis: 'ai' });
+    expect(p['villas-night.jpg']).toMatchObject({ kind: 'night', scene: 'interior', night: true, subject: 'lobby', analysis: 'ai' });
+    // A photo Claude couldn't label keeps its file-name labels.
+    expect(p['highrize-kitchen.jpg']).toMatchObject({ kind: 'interior', scene: 'interior', subject: 'kitchen', analysis: 'rules' });
+  });
+
+  it('tells Claude the project and what its notes files say about each photo', () => {
+    const about = (client: string, name: string) => ai.contexts.find((c) => c.name === name && c.context?.startsWith(`Project: ${client}`))?.context;
+    expect(about('Highrize Villas', 'highrize-suite.jpg')).toBe(
+      'Project: Highrize Villas (Luxury villas)\nThe agent’s notes about this file:\n- highrize-suite.jpg: master suite on the first floor, with a walk-in wardrobe.',
+    );
+    // The same file in another client's folder: that client's notes don't mention it.
+    expect(about('Other Side Villas', 'highrize-suite.jpg')).toBe('Project: Other Side Villas (Gated community)');
+  });
+
+  it('picks by what Claude saw: Exteriors are only outside views', async () => {
+    expect(names(await pick('Exteriors'))).toEqual(['highrize.jpg', 'highrize-suite.jpg', 'vijetha-pool.jpg']);
+    expect(names(await pick('Interiors'))).toEqual(['highrize-living.jpg', 'highrize-dining.jpg', 'highrize-kitchen.jpg', 'villas-night.jpg']);
+    expect(names(await pick('Night renders'))).toEqual(['villas-night.jpg']);
+    expect(ai.requests).toEqual([]); // the buttons don't need Claude
+  });
+
+  it('reads typed requests with Claude', async () => {
+    const res = await pick('the pool and the terrace');
+    expect(res.source).toBe('ai');
+    expect(names(res)).toEqual(['highrize-suite.jpg', 'vijetha-pool.jpg']);
+    expect(res.note).toBe('Only a few photos match, so the slides will repeat them.');
+    expect(ai.requests).toEqual(['the pool and the terrace']);
+    // Claude also gets the client's notes files.
+    expect(ai.pickNotes.at(-1)?.map((n) => n.file)).toEqual(['README.txt']);
+    // Nothing matches: the rules answer instead (all photos, with a note).
+    const none = await pick('rooftop helipad');
+    expect(none).toMatchObject({ source: 'rules' });
+    expect(none.photos).toHaveLength(7);
+  });
+
+  it('keeps Claude’s labels when a later sync finds the photo unchanged', async () => {
+    const before = ai.analyzed.length;
+    await call(a.app, 'POST', '/drive/sync', { token });
+    const p = await photosOf(highrize);
+    expect(p['highrize-suite.jpg']).toMatchObject({ scene: 'exterior', subject: 'terrace', analysis: 'ai' });
+    // Only the photo that failed is tried again.
+    await analyzePhotos(a.app.ctx, (await call(a.app, 'GET', '/me', { token })).body.user.id, a.mockDrive);
+    expect(ai.analyzed.length).toBe(before);
+  });
+});
+
+describe('notes files in client folders', () => {
+  let a: TestApp;
+  let token: string;
+  let clients: Awaited<ReturnType<typeof withDrive>>;
+  const notesOf = async (name: string) => (await call(a.app, 'GET', `/clients/${clients.byName(name).id}`, { token })).body.notes as { name: string; chars: number }[];
+  beforeAll(async () => {
+    a = await makeApp();
+    token = (await newUser(a)).token;
+    clients = await withDrive(a, token);
+  });
+  afterAll(async () => a.close());
+
+  it('reads README, Markdown and Google Docs files at sync', async () => {
+    expect((await notesOf('Highrize Villas')).map((n) => n.name)).toEqual(['README.txt']);
+    expect((await notesOf('Highrize Villas'))[0]!.chars).toBeGreaterThan(200);
+    expect((await notesOf('Other Side Villas')).map((n) => n.name)).toEqual(['Project brief.md']);
+    expect((await notesOf('Reliance Elysium')).map((n) => n.name)).toEqual(['Elysium overview']);
+    expect(await notesOf('Vijetha Vaibhogam')).toEqual([]);
+  });
+
+  it('reads a file again only when it changed in Drive', async () => {
+    const reads = a.mockDrive.readCount;
+    await call(a.app, 'POST', '/drive/sync', { token });
+    expect(a.mockDrive.readCount).toBe(reads);
+    a.mockDrive.putDoc('mock-highrize', 'README.txt', `${String.fromCharCode(0xfeff)}Line 1\r\n\r\n\r\n\r\nLine 2   `);
+    a.mockDrive.putDoc('mock-highrize', 'Amenities.md', 'Pool, gym, clubhouse.', 'text/markdown');
+    await call(a.app, 'POST', '/drive/sync', { token });
+    expect(a.mockDrive.readCount).toBe(reads + 2);
+    // Sorted by name, tidied (no BOM, no run of blank lines, no trailing spaces).
+    expect(await notesOf('Highrize Villas')).toEqual([
+      { name: 'Amenities.md', chars: 21 },
+      { name: 'README.txt', chars: 'Line 1\n\nLine 2'.length },
+    ]);
   });
 });

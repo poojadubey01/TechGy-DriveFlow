@@ -27,7 +27,7 @@ import {
   findClient,
   MIN_DECK_PHOTOS,
   photoChoices,
-  pickPhotos,
+  pickPhotosFor,
   slideChoices,
   SLIDES_MAX,
   SLIDES_MIN,
@@ -44,8 +44,9 @@ import { createDeck } from '@/data/app';
 import { rememberDetail } from '@/data/deckEdits';
 import { firstName, useSession } from '@/data/session';
 import { useSettings } from '@/data/settings';
-import { getTemplate, type TemplateId, templates, useDefaultTemplate } from '@/data/templates';
+import { getTemplate, type TemplateId, useDefaultTemplate, useTemplates } from '@/data/templates';
 import { haptic } from '@/hooks/haptics';
+import { useKeyboardShown } from '@/hooks/useKeyboardShown';
 import { colors, glow, shadow } from '@/theme/tokens';
 import { FadeEdges } from '@/components/FadeEdges';
 
@@ -60,7 +61,7 @@ type Msg =
   | { id: number; role: 'ai'; kind: 'say'; text: string }
   | { id: number; role: 'ai'; kind: 'askPhotos' | 'askTemplate'; client: Client }
   | { id: number; role: 'ai'; kind: 'review'; client: Client; slides: number; note?: string }
-  | { id: number; role: 'ai'; kind: 'confirm'; client: Client; slides: number; deck: DeckType; photos: number; template: string };
+  | { id: number; role: 'ai'; kind: 'confirm'; client: Client; slides: number; deck: DeckType; photos: number; template: string; note?: string | null };
 
 /** Omit that keeps each variant of a union separate. */
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
@@ -86,6 +87,7 @@ function asDeck(v: string | string[] | undefined): DeckType {
 export default function Chat() {
   const params = useLocalSearchParams<{ client?: string; type?: string; focus?: string }>();
   const insets = useSafeAreaInsets();
+  const keyboardShown = useKeyboardShown();
   const scroller = useRef<ComponentRef<typeof ScrollView>>(null);
   const timers = useRef(new Set<ReturnType<typeof setTimeout>>());
   const nextId = useRef(2);
@@ -101,8 +103,13 @@ export default function Chat() {
   const [subject, setSubject] = useState<Client | null>(null);
   const [photoPick, setPhotoPick] = useState<string | null>(null);
   const [slidePick, setSlidePick] = useState<string | null>(null);
-  const [templatePick, setTemplatePick] = useState<TemplateId | null>(null);
+  // 'auto' = Claude chooses the template when it writes the deck.
+  const [templatePick, setTemplatePick] = useState<TemplateId | 'auto' | null>(null);
   const defaultTemplate = useDefaultTemplate();
+  // The templates come from the API; `aiWrites` = Claude writes decks there (and can choose one).
+  const { list: templateList, ai: aiWrites } = useTemplates();
+  // The person's own words, sent with the build so Claude writes the deck from them.
+  const requestText = useRef<string | null>(null);
   // Review step: the photos proposed for the deck, and the ones the user took out.
   const [pool, setPool] = useState<Asset[]>([]);
   const [removed, setRemoved] = useState<Asset[]>([]);
@@ -208,6 +215,7 @@ export default function Chat() {
    */
   const startRequest = (text: string, client: Client | undefined, baseType: DeckType) => {
     if (!text) return startScripted(text, client, baseType);
+    requestText.current = text;
     push({ role: 'me', text, mention: client });
     setDraft('');
     setTyping(true);
@@ -296,26 +304,38 @@ export default function Chat() {
     reply({ role: 'ai', kind: 'askTemplate', client: subject });
   };
 
-  const answerTemplate = (id: TemplateId) => {
+  const answerTemplate = (id: TemplateId | 'auto') => {
     if (stage !== 'template' || typing || !subject || !slidePick) return;
     setTemplatePick(id);
-    push({ role: 'me', text: `${getTemplate(id).name} template` });
-    showReview(subject, photoPick, slidePick);
+    push({ role: 'me', text: id === 'auto' ? 'You choose the template' : `${getTemplate(id).name} template` });
+    void showReview(subject, photoPick, slidePick);
   };
 
-  /** Shows the photos that will go into the deck, so the user can take out any they don't like. */
-  const showReview = (client: Client, photoChoice: string | null, slides: string) => {
+  /** Counts photo picks, so an answer that arrives after "New chat" is dropped. */
+  const reviewRun = useRef(0);
+
+  /**
+   * Shows the photos that will go into the deck, so the user can take out any they don't like.
+   * A typed photo answer ("the pool and the garden") is read by the API (Claude, against what each
+   * photo shows); the typing dots show while it looks.
+   */
+  const showReview = async (client: Client, photoChoice: string | null, slides: string) => {
     setStage('review');
+    const run = ++reviewRun.current;
     const handPicked = photoChoice?.includes('hand-picked') && picked.current?.length ? picked.current : null;
-    const pick = handPicked ? { photos: handPicked, note: undefined } : pickPhotos(client, photoChoice ?? 'Best of everything');
+    setTyping(true);
+    const pick = handPicked ? { photos: handPicked, note: undefined } : await pickPhotosFor(client, photoChoice ?? 'Best of everything');
+    if (run !== reviewRun.current) return;
     setPool(pick.photos);
     setRemoved([]);
     reply({ role: 'ai', kind: 'review', client, slides: Number.parseInt(slides, 10) || 12, note: pick.note });
   };
 
   const kept = pool.filter((a) => !removed.includes(a));
+  // A deck keeps at least MIN_DECK_PHOTOS photos, or all of them when fewer of that kind exist.
+  const minKeep = Math.min(MIN_DECK_PHOTOS, pool.length);
   const removePhoto = (a: Asset) => {
-    if (stage !== 'review' || kept.length <= MIN_DECK_PHOTOS) return;
+    if (stage !== 'review' || kept.length <= minKeep) return;
     haptic.tap();
     setRemoved((r) => [...r, a]);
   };
@@ -326,19 +346,21 @@ export default function Chat() {
   };
 
   const build = async () => {
-    if (building || stage !== 'review' || typing || !subject || !slidePick || !templatePick || kept.length < MIN_DECK_PHOTOS) return;
+    if (building || stage !== 'review' || typing || !subject || !slidePick || !templatePick || kept.length < Math.max(1, minKeep)) return;
     const slides = Number.parseInt(slidePick, 10) || 12;
     // Every build is a new deck (it never replaces another one). The kept photos become its slides.
     setBuilding(true);
     let created;
     try {
+      // The API writes the deck: with Claude there, it chooses the template (for 'auto'), orders the
+      // photos and writes the name, titles and captions from the photos and the request.
       created = await createDeck({
         clientId: subject.id,
         type: deck,
         slides,
-        title: coverTitle(subject, deck),
         photoIds: kept.map((a) => a.id),
         template: templatePick,
+        request: requestText.current ?? undefined,
       });
       rememberDetail(created);
     } catch (e) {
@@ -351,7 +373,8 @@ export default function Chat() {
     setBuiltDeckId(created.id);
     push({ role: 'me', text: removed.length ? `Use these ${plural(kept.length, 'photo')}` : 'Looks good, build it' });
     setStage('done');
-    reply({ role: 'ai', kind: 'confirm', client: subject, slides, deck, photos: Math.min(kept.length, slides), template: getTemplate(templatePick).name }, () => {
+    const note = created.writer === 'ai' ? created.note : null;
+    reply({ role: 'ai', kind: 'confirm', client: subject, slides, deck, photos: Math.min(kept.length, slides), template: getTemplate(created.template).name, note }, () => {
       later(() => {
         haptic.success();
         router.push({ pathname: '/creating', params: { deck: created.id } });
@@ -362,6 +385,7 @@ export default function Chat() {
   const reset = () => {
     timers.current.forEach(clearTimeout);
     timers.current.clear();
+    reviewRun.current++;
     setMessages([{ id: nextId.current++, role: 'ai', kind: 'greet' }]);
     setStage('compose');
     setTyping(false);
@@ -370,6 +394,7 @@ export default function Chat() {
     picked.current = null;
     setSlidePick(null);
     setTemplatePick(null);
+    requestText.current = null;
     setPool([]);
     setRemoved([]);
     setBuiltDeckId(null);
@@ -402,7 +427,7 @@ export default function Chat() {
           />
         </View>
 
-        <FadeEdges start={18} end={22}>
+        <FadeEdges start={18} end={22} backdrop={{ color: colors.canvas, blobs: BLOBS }}>
         <ScrollView
           ref={scroller}
           className="flex-1"
@@ -501,7 +526,7 @@ export default function Chat() {
               case 'askTemplate':
                 return (
                   <View key={m.id} className="gap-3">
-                    <AiBubble>Which template should I use?</AiBubble>
+                    <AiBubble>{aiWrites ? 'Which template should I use? Or let me choose one that fits your photos.' : 'Which template should I use?'}</AiBubble>
                     <ScrollView
                       horizontal
                       showsHorizontalScrollIndicator={false}
@@ -509,7 +534,28 @@ export default function Chat() {
                       contentContainerStyle={{ gap: 10, paddingLeft: 64, paddingRight: 20 }}
                       accessibilityRole="radiogroup"
                     >
-                      {templates.map((t) => {
+                      {aiWrites ? (
+                        <Pressable
+                          onPress={() => answerTemplate('auto')}
+                          disabled={stage !== 'template'}
+                          accessibilityRole="radio"
+                          accessibilityState={{ checked: templatePick === 'auto', disabled: stage !== 'template' }}
+                          accessibilityLabel="Let AI choose the template that fits your photos"
+                        >
+                          <View style={{ width: 152, opacity: stage !== 'template' && templatePick !== 'auto' ? 0.45 : 1 }}>
+                            <View style={{ borderRadius: 16, borderWidth: 2, borderColor: templatePick === 'auto' ? colors.brand : 'transparent', padding: 2, boxShadow: shadow.soft }}>
+                              <View style={{ width: 144, height: 81, borderRadius: 12, alignItems: 'center', justifyContent: 'center', gap: 6, backgroundColor: colors.brand }}>
+                                <WandSparkles size={22} color={colors.white} strokeWidth={2} />
+                                <Text className="font-jk-semibold text-[12px] text-white">Fits your photos</Text>
+                              </View>
+                            </View>
+                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 6, paddingHorizontal: 4 }}>
+                              <Text className={`font-jk-semibold text-[13px] ${templatePick === 'auto' ? 'text-brand-deep' : 'text-ink'}`}>Let AI choose</Text>
+                            </View>
+                          </View>
+                        </Pressable>
+                      ) : null}
+                      {templateList.map((t) => {
                         const on = templatePick === t.id;
                         const locked = stage !== 'template';
                         return (
@@ -528,6 +574,7 @@ export default function Chat() {
                                   source={m.client.cover ?? SAMPLE_PHOTO}
                                   title={coverTitle(m.client, deck)}
                                   eyebrow={m.client.name}
+                                  kicker={deck}
                                   index={0}
                                   brand={brand.on ? { name: brand.name, accent: brand.accent } : null}
                                   width={144}
@@ -550,7 +597,7 @@ export default function Chat() {
                 const active = stage === 'review';
                 const tile = Math.floor((screenW - 40 - 44 - 20 - 16) / 3);
                 const used = Math.min(kept.length, m.slides);
-                const tooFew = kept.length < MIN_DECK_PHOTOS;
+                const tooFew = kept.length < Math.max(1, minKeep);
                 return (
                   <View key={m.id} className="gap-3">
                     <AiBubble>
@@ -575,7 +622,7 @@ export default function Chat() {
                             <View style={{ position: 'absolute', left: 6, top: 6, minWidth: 20, height: 20, borderRadius: 10, paddingHorizontal: 5, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(18,21,42,0.55)' }}>
                               <Text className="font-jk-bold text-[11px] text-white">{i + 1}</Text>
                             </View>
-                            {active && kept.length > MIN_DECK_PHOTOS ? (
+                            {active && kept.length > minKeep ? (
                               <Pressable onPress={() => removePhoto(src)} hitSlop={9} accessibilityRole="button" accessibilityLabel={`Remove photo ${i + 1}`} style={{ position: 'absolute', right: 5, top: 5 }}>
                                 <View style={{ width: 26, height: 26, borderRadius: 13, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.white, boxShadow: shadow.soft }}>
                                   <X size={15} color={colors.danger} strokeWidth={2.6} />
@@ -608,8 +655,8 @@ export default function Chat() {
                       ) : null}
                       <Text className="mt-3 px-1 font-jk text-[12px] text-muted">
                         {active && tooFew
-                          ? `A deck needs at least ${MIN_DECK_PHOTOS} photos. Tap + for a new chat and choose more.`
-                          : active && kept.length <= MIN_DECK_PHOTOS
+                          ? 'There are no photos to build from. Tap + for a new chat and choose others.'
+                          : active && minKeep === MIN_DECK_PHOTOS && kept.length <= MIN_DECK_PHOTOS
                             ? `${m.slides} slides from ${plural(used, 'photo')}. A deck needs at least ${MIN_DECK_PHOTOS}.`
                             : `${m.slides} slides from ${plural(used, 'photo')}`}
                       </Text>
@@ -624,7 +671,7 @@ export default function Chat() {
                         style={{ height: 46, paddingHorizontal: 20, borderRadius: 23, flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: colors.brand, boxShadow: shadow.brand, opacity: tooFew ? 0.45 : 1 }}
                       >
                         <WandSparkles size={17} color={colors.white} strokeWidth={2} />
-                        <Text className="font-jk-semibold text-[15px] text-white">{building ? 'Building…' : 'Build deck'}</Text>
+                        <Text className="font-jk-semibold text-[15px] text-white">{building ? (aiWrites ? 'Designing your deck…' : 'Building…') : 'Build deck'}</Text>
                       </PressableScale>
                     ) : null}
                   </View>
@@ -634,7 +681,9 @@ export default function Chat() {
                 return (
                   <View key={m.id} className="gap-3">
                     <AiBubble>
-                      Perfect. Making {article(m.slides)} {m.slides}-slide {m.deck.toLowerCase()} for {m.client.name} from {plural(m.photos, 'photo')}, in the {m.template} template.
+                      {m.note
+                        ? `Done. I wrote ${article(m.slides)} ${m.slides}-slide ${m.deck.toLowerCase()} for ${m.client.name} from ${plural(m.photos, 'photo')}. ${m.note}`
+                        : `Perfect. Making ${article(m.slides)} ${m.slides}-slide ${m.deck.toLowerCase()} for ${m.client.name} from ${plural(m.photos, 'photo')}, in the ${m.template} template.`}
                     </AiBubble>
                     {stage === 'done' && builtDeckId && !typing ? (
                       <PressableScale
@@ -678,7 +727,8 @@ export default function Chat() {
         </ScrollView>
         </FadeEdges>
 
-        <View className="gap-2.5 px-4" style={{ paddingBottom: insets.bottom + 14 }}>
+        {/* The keyboard covers the home indicator, so its safe-area gap is only needed while it's down. */}
+        <View className="gap-2.5 px-4" style={{ paddingBottom: (keyboardShown ? 0 : insets.bottom) + 14 }}>
           {mentionQuery !== null && <MentionSheet matches={matches} highlightId={tagged?.id} onPick={pick} />}
 
           {(question > 0 || stage === 'review') && (

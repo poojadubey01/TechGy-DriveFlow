@@ -22,6 +22,8 @@ import { type GoogleAuth, GoogleOAuth, MockGoogleAuth, RealGoogleAuth } from './
 import { PhotoSizes } from './services/photoSizes.js';
 import { ExpoPush, type PushSender } from './services/push.js';
 import { type Assistant, createAssistant } from './services/assistant.js';
+import { createPhotoAi, type PhotoAi } from './services/photoAi.js';
+import { createDeckWriter, type DeckWriter } from './services/deckWriter.js';
 
 export type AppDeps = {
   config: Config;
@@ -32,6 +34,8 @@ export type AppDeps = {
   drive?: DriveService;
   push?: PushSender | null;
   assistant?: Assistant;
+  photoAi?: PhotoAi;
+  deckWriter?: DeckWriter;
 };
 
 declare module 'fastify' {
@@ -64,6 +68,8 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     photoSizes: new PhotoSizes(config.PHOTO_CACHE_DIR, 2, (key, err) => app.log.warn({ err, key }, 'could not prepare photo sizes')),
     push: deps.push !== undefined ? deps.push : config.PUSH_ENABLED ? new ExpoPush(config.EXPO_ACCESS_TOKEN) : null,
     assistant: deps.assistant ?? createAssistant({ apiKey: config.ANTHROPIC_API_KEY, model: config.ASSISTANT_MODEL, log: app.log }),
+    photoAi: deps.photoAi ?? createPhotoAi({ apiKey: config.ANTHROPIC_API_KEY, model: config.ASSISTANT_MODEL, log: app.log }),
+    deckWriter: deps.deckWriter ?? createDeckWriter({ apiKey: config.ANTHROPIC_API_KEY, model: config.ASSISTANT_MODEL, log: app.log }),
   };
 
   app.decorate('ctx', ctx);

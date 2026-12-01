@@ -1,6 +1,8 @@
 import { sql } from 'drizzle-orm';
 import { boolean, index, integer, jsonb, pgTable, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 
+import type { DeckDesign, SlideLayout } from '../domain/catalog.js';
+
 const id = () => uuid('id').primaryKey().defaultRandom();
 const createdAt = () => timestamp('created_at', { withTimezone: true }).notNull().defaultNow();
 const updatedAt = () => timestamp('updated_at', { withTimezone: true }).notNull().defaultNow();
@@ -14,6 +16,9 @@ export const users = pgTable('users', {
   email: text('email').notNull().unique(),
   name: text('name').notNull(),
   company: text('company'),
+  /** Contact details shown on the Thank you page at the end of every deck (optional). */
+  phone: text('phone'),
+  website: text('website'),
   /** scrypt hash; null for Google-only accounts. */
   passwordHash: text('password_hash'),
   /** How the account was created: 'email' or 'google'. */
@@ -110,6 +115,8 @@ export const clients = pgTable(
     name: text('name').notNull(),
     /** Short description ("Luxury villas"); starts as the Drive folder's description. */
     meta: text('meta').notNull().default(''),
+    /** Text of the README / notes files in the folder (.txt, .md, Google Docs), read at each sync. */
+    notes: jsonb('notes').$type<ClientNote[]>().notNull().default([]),
     /** Set when the folder disappears from Drive; hidden from lists, kept for old decks. */
     removedAt: ts('removed_at'),
     createdAt: createdAt(),
@@ -137,6 +144,23 @@ export const photos = pgTable(
     kind: text('kind'),
     /** True once someone set the kind by hand (sync then leaves it alone). */
     kindManual: boolean('kind_manual').notNull().default(false),
+    /*
+     * What the photo shows, from the photo analysis (Claude looking at the image, or the file
+     * name and Drive description without a key). Photo picking uses these; `kind` follows them.
+     */
+    /** 'exterior' | 'interior' | 'other' (floor plans, maps, logos), or null when unknown. */
+    scene: text('scene'),
+    /** Taken or rendered at night or dusk. */
+    night: boolean('night'),
+    /** A few words on the main subject, e.g. "swimming pool", "living room". */
+    subject: text('subject'),
+    /** One short sentence describing the photo. */
+    caption: text('caption'),
+    /** Short lowercase words for matching typed requests ("pool", "garden"). */
+    tags: jsonb('tags').$type<string[]>().notNull().default([]),
+    /** Who labelled it: 'ai' (Claude looked at the image) or 'rules' (file name and description). */
+    analysis: text('analysis'),
+    analyzedAt: ts('analyzed_at'),
     position: integer('position').notNull().default(0),
     driveModifiedAt: ts('drive_modified_at'),
     removedAt: ts('removed_at'),
@@ -147,7 +171,23 @@ export const photos = pgTable(
 
 /* ------------------------------------------------------------------- decks */
 
-export type SlideRow = { photoId: string; title: string };
+/**
+ * One slide: its photo and title, and when Claude wrote the deck, a caption and its layout (with a
+ * second photo for 'pair', a paragraph for 'feature' and 'text', facts for 'text'). No layout =
+ * the cover on the first slide, a photo slide elsewhere.
+ */
+export type SlideRow = {
+  photoId: string;
+  title: string;
+  caption?: string;
+  layout?: SlideLayout;
+  photo2Id?: string;
+  body?: string;
+  facts?: { label: string; value: string }[];
+};
+
+/** A README / notes file read from a client's Drive folder (Claude reads them when it writes decks). */
+export type ClientNote = { fileId: string; name: string; modifiedTime: string | null; text: string };
 
 export const decks = pgTable(
   'decks',
@@ -164,6 +204,8 @@ export const decks = pgTable(
     /** The deck's name, also the cover slide's title. */
     title: text('title').notNull(),
     template: text('template').notNull().default('classic'),
+    /** Palette and typeface Claude chose for this deck; null = the brand look (decks built by the rules). */
+    design: jsonb('design').$type<DeckDesign | null>(),
     /** Slides as built ("Reset" in Edit deck goes back to these). */
     builtSlides: jsonb('built_slides').$type<SlideRow[]>().notNull(),
     /** Current slides (after edits). */

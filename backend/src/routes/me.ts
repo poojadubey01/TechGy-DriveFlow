@@ -30,6 +30,19 @@ export async function meRoutes(app: FastifyInstance, ctx: Ctx) {
       z.object({
         name: z.string().trim().min(1, 'Enter your name.').max(80).optional(),
         company: z.string().trim().max(80).optional(),
+        /** Shown on the Thank you page of every deck. Empty clears it. */
+        phone: z
+          .string()
+          .trim()
+          .max(30)
+          .regex(/^$|^\+?[\d\s().-]{6,}$/, 'Enter a phone number with digits, spaces or + only.')
+          .optional(),
+        website: z
+          .string()
+          .trim()
+          .max(100)
+          .regex(/^$|^(https?:\/\/)?[\w-]+(\.[\w-]+)+(\/\S*)?$/i, 'Enter a website like yourcompany.com.')
+          .optional(),
       }),
       req.body,
     );
@@ -38,6 +51,9 @@ export async function meRoutes(app: FastifyInstance, ctx: Ctx) {
       .set({
         ...(body.name !== undefined ? { name: body.name } : {}),
         ...(body.company !== undefined ? { company: body.company || null } : {}),
+        ...(body.phone !== undefined ? { phone: body.phone || null } : {}),
+        // Stored without "https://", as people read it on a slide.
+        ...(body.website !== undefined ? { website: body.website.replace(/^https?:\/\//i, '').replace(/\/$/, '') || null } : {}),
         updatedAt: new Date(),
       })
       .where(eq(users.id, user.id))

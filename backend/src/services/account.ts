@@ -22,11 +22,18 @@ export function publicUser(u: UserRow) {
     name: u.name,
     email: u.email,
     company: u.company ?? undefined,
+    phone: u.phone ?? undefined,
+    website: u.website ?? undefined,
     provider: u.provider as 'email' | 'google',
     hasPassword: Boolean(u.passwordHash),
     emailVerified: Boolean(u.emailVerifiedAt),
     createdAt: u.createdAt.toISOString(),
   };
+}
+
+/** Who sent a deck, as the Thank you page shows it. */
+export function senderOf(u: UserRow) {
+  return { name: u.name, email: u.email, company: u.company ?? undefined, phone: u.phone ?? undefined, website: u.website ?? undefined };
 }
 
 /** Brand name used when none is set: the account's company, else the person's name. */

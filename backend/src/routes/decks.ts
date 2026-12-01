@@ -5,11 +5,30 @@ import { z } from 'zod';
 import { type Ctx, me, parse, photoPath, requireAuth } from '../context.js';
 import type { Db } from '../db/client.js';
 import { clients, decks, deckVisits, photos, type SlideRow, type users } from '../db/schema.js';
-import { DECK_TITLE_MAX, DECK_TYPES, MIN_DECK_PHOTOS, SLIDE_TITLE_MAX, SLIDES_MAX, SLIDES_MIN, TEMPLATE_IDS } from '../domain/catalog.js';
+import {
+  DECK_TITLE_MAX,
+  DECK_TYPES,
+  FACT_LABEL_MAX,
+  FACT_VALUE_MAX,
+  NOTES_MAX,
+  SLIDE_BODY_MAX,
+  SLIDE_CAPTION_MAX,
+  SLIDE_FACTS_MAX,
+  SLIDE_LAYOUT_IDS,
+  type SlideLayout,
+  SLIDE_TITLE_MAX,
+  SLIDES_MAX,
+  SLIDES_MIN,
+  TEMPLATE_IDS,
+  type TemplateId,
+} from '../domain/catalog.js';
+import { notesForClaude } from '../domain/notes.js';
+import { sceneOf } from '../domain/photoLabels.js';
 import { buildSlides, coverTitle, uniqueTitle } from '../domain/slides.js';
 import { newShareId } from '../lib/crypto.js';
 import { badRequest, notFound } from '../lib/errors.js';
-import { getSettings } from '../services/account.js';
+import { getSettings, senderOf } from '../services/account.js';
+import type { WrittenDeck } from '../services/deckWriter.js';
 import { notify } from '../services/notify.js';
 import { clientPhotos } from './drive.js';
 
@@ -18,6 +37,24 @@ type ClientRow = typeof clients.$inferSelect;
 
 /** The cover slide always carries the deck's name. */
 export const withCoverTitle = (deck: Pick<DeckRow, 'title' | 'slides'>) => deck.slides.map((s, i) => (i === 0 ? { ...s, title: deck.title } : s));
+
+/** Every photo a slide list shows (pair slides show two). */
+export const slidePhotoIds = (slides: readonly SlideRow[]) => slides.flatMap((s) => (s.photo2Id ? [s.photoId, s.photo2Id] : [s.photoId]));
+
+/** A slide as the app gets it: its photos' URLs, its layout and text. */
+export function slideView(ctx: Ctx, s: SlideRow, missing: ReadonlySet<string>) {
+  return {
+    photoId: s.photoId,
+    title: s.title,
+    caption: s.caption ?? null,
+    url: photoPath(ctx, s.photoId),
+    missing: missing.has(s.photoId),
+    layout: s.layout ?? null,
+    photo2: s.photo2Id ? { photoId: s.photo2Id, url: photoPath(ctx, s.photo2Id), missing: missing.has(s.photo2Id) } : null,
+    body: s.body ?? null,
+    facts: s.facts ?? [],
+  };
+}
 
 /** Photo ids in `ids` that are gone from Drive (removed or never existed for this user). */
 async function missingPhotos(db: Db, userId: string, ids: readonly string[]) {
@@ -40,6 +77,7 @@ export function deckSummary(ctx: Ctx, d: DeckRow, client: Pick<ClientRow, 'id' |
     type: d.type,
     title: d.title,
     template: d.template,
+    design: d.design ?? null,
     slides: d.slides.length,
     builtSlides: d.builtSlides.length,
     edited: edited(d),
@@ -54,13 +92,13 @@ export function deckSummary(ctx: Ctx, d: DeckRow, client: Pick<ClientRow, 'id' |
 async function deckDetail(ctx: Ctx, d: DeckRow, client: ClientRow, user: typeof users.$inferSelect) {
   const [opens] = await ctx.db.select({ n: count() }).from(deckVisits).where(eq(deckVisits.deckId, d.id));
   const slides = withCoverTitle(d);
-  const missing = await missingPhotos(ctx.db, user.id, slides.map((s) => s.photoId));
+  const missing = await missingPhotos(ctx.db, user.id, slidePhotoIds(slides));
   return {
     ...deckSummary(ctx, d, client, opens?.n ?? 0),
     client: { id: client.id, name: client.name, meta: client.meta },
     sourcePhotoIds: d.sourcePhotoIds,
-    sender: { name: user.name, email: user.email, company: user.company ?? undefined },
-    slideList: slides.map((s) => ({ photoId: s.photoId, title: s.title, url: photoPath(ctx, s.photoId), missing: missing.has(s.photoId) })),
+    sender: senderOf(user),
+    slideList: slides.map((s) => slideView(ctx, s, missing)),
   };
 }
 
@@ -95,8 +133,14 @@ export async function deckRoutes(app: FastifyInstance, ctx: Ctx) {
   });
 
   /**
-   * Builds a deck: `slides` pages cycling through the chosen photos (or all of the client's photos),
-   * cover titled with the deck's name and the other slides titled by what each photo shows.
+   * Builds a deck from the chosen photos (or all of the client's photos).
+   * - With Claude (ANTHROPIC_API_KEY): Claude designs and writes it. It chooses the template from
+   *   GET /templates (unless one was asked for), a palette and typeface for the project and a layout
+   *   per slide, orders the photos and writes the name, subtitle, titles, captions, paragraphs and
+   *   facts from what each photo shows, the agent's `request` and the client's notes files from Drive
+   *   (README, .txt, .md, Google Docs). `writer` is 'ai'.
+   * - Otherwise, or if that fails: `slides` pages cycling through the photos, the cover titled with
+   *   the deck's name and the others by photo kind; template 'auto' = the default. `writer` is 'rules'.
    */
   app.post('/decks', async (req, reply) => {
     const { user } = me(req);
@@ -108,7 +152,10 @@ export async function deckRoutes(app: FastifyInstance, ctx: Ctx) {
         slides: z.number().int().min(SLIDES_MIN).max(SLIDES_MAX).optional(),
         title: z.string().trim().min(1).max(DECK_TITLE_MAX).optional(),
         photoIds: z.array(z.uuid()).min(1).max(200).optional(),
-        template: z.enum(TEMPLATE_IDS).optional(),
+        /** A template id, or 'auto' to let Claude choose. */
+        template: z.enum([...TEMPLATE_IDS, 'auto']).optional(),
+        /** The agent's own words from the chat, for Claude to write from. */
+        request: z.string().trim().max(500).optional(),
       }),
       req.body,
     );
@@ -124,14 +171,29 @@ export async function deckRoutes(app: FastifyInstance, ctx: Ctx) {
       const byId = new Map(gallery.map((p) => [p.id, p]));
       const unique = [...new Set(body.photoIds)];
       if (unique.some((id) => !byId.has(id))) throw badRequest('invalid_photos', 'Some of those photos aren’t in this client’s folder any more.');
+      // Any number from one: a deck of only exteriors may have just two, and its slides repeat them.
       chosen = unique.map((id) => byId.get(id)!);
-      if (chosen.length < Math.min(MIN_DECK_PHOTOS, gallery.length)) throw badRequest('too_few_photos', `Pick at least ${MIN_DECK_PHOTOS} photos.`);
     }
     if (chosen.length === 0) throw badRequest('no_photos', 'This client’s folder has no photos yet. Add some in Google Drive and sync.');
 
+    const count = body.slides ?? settings.defaultSlides;
+    const asked = body.template && body.template !== 'auto' ? (body.template as TemplateId) : null;
+    let written: WrittenDeck | null = null;
+    if (ctx.deckWriter.enabled) {
+      written = await ctx.deckWriter.write({
+        client: { name: client.name, meta: client.meta },
+        deckType: body.type,
+        slides: count,
+        request: body.request || null,
+        template: asked,
+        notes: notesForClaude(client.notes, NOTES_MAX),
+        photos: chosen.map((p) => ({ id: p.id, name: p.name, scene: sceneOf(p), night: p.night, subject: p.subject, caption: p.caption, tags: p.tags })),
+      });
+    }
+
     const taken = new Set((await db.select({ title: decks.title }).from(decks).where(and(eq(decks.userId, user.id), eq(decks.clientId, client.id)))).map((r) => r.title));
-    const title = uniqueTitle((body.title ?? coverTitle(client, body.type)).slice(0, DECK_TITLE_MAX), taken);
-    const slides = buildSlides(chosen, body.slides ?? settings.defaultSlides, title);
+    const title = uniqueTitle((body.title ?? (written?.title || coverTitle(client, body.type))).slice(0, DECK_TITLE_MAX), taken);
+    const slides: SlideRow[] = written ? written.slides.map((s, i) => (i === 0 ? { ...s, title } : s)) : buildSlides(chosen, count, title);
 
     let deck: DeckRow | undefined;
     for (let attempt = 0; !deck && attempt < 5; attempt++) {
@@ -142,7 +204,8 @@ export async function deckRoutes(app: FastifyInstance, ctx: Ctx) {
           clientId: client.id,
           type: body.type,
           title,
-          template: body.template ?? settings.defaultTemplate,
+          template: written?.template ?? asked ?? settings.defaultTemplate,
+          design: written?.design ?? null,
           builtSlides: slides,
           slides,
           sourcePhotoIds: body.photoIds ? chosen.map((p) => p.id) : null,
@@ -160,7 +223,8 @@ export async function deckRoutes(app: FastifyInstance, ctx: Ctx) {
       body: `${client.name} · ${deck.title}, ${slides.length} slides`,
       target: { pathname: '/ready', params: { deck: deck.id } },
     });
-    return reply.code(201).send(await deckDetail(ctx, deck, client, user));
+    // `writer` and `note` (Claude's sentence about the deck) are for the chat; they aren't stored.
+    return reply.code(201).send({ ...(await deckDetail(ctx, deck, client, user)), writer: written ? 'ai' : 'rules', note: written?.note ?? null });
   });
 
   app.get('/decks/:id', async (req) => {
@@ -190,21 +254,43 @@ export async function deckRoutes(app: FastifyInstance, ctx: Ctx) {
     const body = parse(
       z.object({
         slides: z
-          .array(z.object({ photoId: z.uuid(), title: z.string().trim().min(1, 'Every slide needs a title.').max(SLIDE_TITLE_MAX) }))
+          .array(
+            z.object({
+              photoId: z.uuid(),
+              title: z.string().trim().min(1, 'Every slide needs a title.').max(SLIDE_TITLE_MAX),
+              caption: z.string().trim().max(SLIDE_CAPTION_MAX).nullish(),
+              layout: z.enum(SLIDE_LAYOUT_IDS).nullish(),
+              photo2Id: z.uuid().nullish(),
+              body: z.string().trim().max(SLIDE_BODY_MAX).nullish(),
+              facts: z
+                .array(z.object({ label: z.string().trim().min(1).max(FACT_LABEL_MAX), value: z.string().trim().min(1).max(FACT_VALUE_MAX) }))
+                .max(SLIDE_FACTS_MAX)
+                .nullish(),
+            }),
+          )
           .min(1, 'A deck needs at least one slide.')
           .max(SLIDES_MAX),
       }),
       req.body,
     );
     const { client, deck: current } = await ownDeck(user.id, id);
-    const allowed = new Set([...current.builtSlides, ...current.slides].map((s) => s.photoId));
+    const allowed = new Set(slidePhotoIds([...current.builtSlides, ...current.slides]));
+    const asked = [...new Set(body.slides.flatMap((s) => (s.photo2Id ? [s.photoId, s.photo2Id] : [s.photoId])))];
     const own = await db
       .select({ id: photos.id })
       .from(photos)
-      .where(and(eq(photos.clientId, client.id), inArray(photos.id, [...new Set(body.slides.map((s) => s.photoId))])));
+      .where(and(eq(photos.clientId, client.id), inArray(photos.id, asked)));
     own.forEach((p) => allowed.add(p.id));
-    if (body.slides.some((s) => !allowed.has(s.photoId))) throw badRequest('invalid_photos', 'Slides can only use this client’s photos.');
-    const slides: SlideRow[] = body.slides.map((s, i) => ({ photoId: s.photoId, title: i === 0 ? current.title : s.title }));
+    if (asked.some((id) => !allowed.has(id))) throw badRequest('invalid_photos', 'Slides can only use this client’s photos.');
+    const slides: SlideRow[] = body.slides.map((s, i) => ({
+      photoId: s.photoId,
+      title: i === 0 ? current.title : s.title,
+      ...(s.caption ? { caption: s.caption } : {}),
+      ...(s.layout ? { layout: s.layout as SlideLayout } : {}),
+      ...(s.photo2Id && s.photo2Id !== s.photoId ? { photo2Id: s.photo2Id } : {}),
+      ...(s.body ? { body: s.body } : {}),
+      ...(s.facts?.length ? { facts: s.facts } : {}),
+    }));
     const [deck] = await db
       .update(decks)
       .set({ slides, updatedAt: new Date() })

@@ -3,6 +3,8 @@ import { LinearGradient } from 'expo-linear-gradient';
 import type { ComponentType, ReactElement, ReactNode } from 'react';
 import { type StyleProp, View, type ViewProps, type ViewStyle } from 'react-native';
 
+import type { GlowBlob } from './glow/types';
+
 export type FadeEdgesProps = {
   /** Fade length at the start (top, or left when horizontal), in px. 0 = no fade. */
   start?: number;
@@ -14,8 +16,15 @@ export type FadeEdgesProps = {
   endInset?: number;
   horizontal?: boolean;
   style?: StyleProp<ViewStyle>;
+  /**
+   * What's behind the list: the screen's colour and glow. Android fades the edges by drawing this
+   * over them (FadeEdges.android.tsx); iOS and the web mask the content instead and ignore it.
+   */
+  backdrop?: FadeBackdrop;
   children: ReactNode;
 };
+
+export type FadeBackdrop = { color: string; blobs?: readonly GlowBlob[] };
 
 // The package's class typings predate React 19's JSX types; the component itself works as normal.
 const MaskedView = MaskedViewBase as unknown as ComponentType<ViewProps & { maskElement: ReactElement; androidRenderingMode?: 'software' | 'hardware' }>;

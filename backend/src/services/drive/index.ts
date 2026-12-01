@@ -5,7 +5,7 @@ import { GoogleDriveSource } from './google.js';
 import type { MockDriveSource } from './mock.js';
 import type { DriveSource } from './types.js';
 
-export type { DriveFolderInfo, DriveImage, DriveSource } from './types.js';
+export type { DriveDoc, DriveFolderInfo, DriveImage, DriveSource } from './types.js';
 
 type Connection = { userId: string; provider: string; refreshTokenEnc: string | null };
 

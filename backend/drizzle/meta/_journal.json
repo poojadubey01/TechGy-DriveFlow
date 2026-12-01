@@ -15,6 +15,27 @@
       "when": 1795512554636,
       "tag": "0001_push_tokens",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1795785781297,
+      "tag": "0002_photo_analysis",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796117216905,
+      "tag": "0003_deck_design_client_notes",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796119583794,
+      "tag": "0004_user_contact",
+      "breakpoints": true
     }
   ]
 }

@@ -85,6 +85,7 @@
       "expo-asset",
       "./plugins/withDebugKeystore",
       "./plugins/withEasGradleLimits",
+      "./plugins/withShortNativePaths",
       [
         "expo-secure-store",
         {

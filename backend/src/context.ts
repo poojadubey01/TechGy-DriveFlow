@@ -14,6 +14,8 @@ import type { EmailSender } from './services/email.js';
 import type { GoogleAuth } from './services/google.js';
 import type { PhotoSizes } from './services/photoSizes.js';
 import type { Assistant } from './services/assistant.js';
+import type { DeckWriter } from './services/deckWriter.js';
+import type { PhotoAi } from './services/photoAi.js';
 import type { PushSender } from './services/push.js';
 
 /** Everything route handlers need, built once per app. */
@@ -31,6 +33,10 @@ export type Ctx = {
   push: PushSender | null;
   /** Reads typed chat requests (Claude, or the rule-based reader without a key). */
   assistant: Assistant;
+  /** Labels what each photo shows and reads typed photo requests (Claude; disabled without a key). */
+  photoAi: PhotoAi;
+  /** Writes new decks: template, order, titles and captions (Claude; disabled without a key). */
+  deckWriter: DeckWriter;
 };
 
 export type Auth = { user: UserRow; sessionId: string };

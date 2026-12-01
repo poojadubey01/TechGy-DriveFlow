@@ -19,7 +19,7 @@ import { Toast, type ToastMessage } from '@/components/ui/Toast';
 import { TopBar } from '@/components/ui/TopBar';
 
 import { useBrand } from '@/data/brand';
-import { thumb } from '@/data/clients';
+import { photosIn, thumb } from '@/data/clients';
 import { useDeckSlides } from '@/data/deckEdits';
 import { getTemplate, useDeckTemplate } from '@/data/templates';
 import { useDeckRoute } from '@/hooks/useDeckRoute';
@@ -54,7 +54,7 @@ export default function Ready() {
   const go = (pathname: '/preview' | '/activity' | '/templates' | '/edit-deck') => router.push({ pathname, params: { deck: deck.id } });
 
   const download = (ready: () => void) =>
-    downloadWithToast(() => downloadDeckPdf(client, slideList, { deck: deck.title, onReady: ready, brand: b, template }), setToast);
+    downloadWithToast(() => downloadDeckPdf(client, slideList, { deck: deck.title, kind: deck.type, onReady: ready, brand: b, template, design: deck.design, sender: deck.sender }), setToast);
   const thumbs = slideList.slice(1, 4);
   const extra = slides - 1 - thumbs.length;
 
@@ -70,7 +70,7 @@ export default function Ready() {
         />
       </View>
 
-      <FadeEdges start={16} end={22}>
+      <FadeEdges start={16} end={22} backdrop={{ color: colors.canvas, blobs: BLOBS }}>
       <ScrollView className="flex-1" contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 24 }} showsVerticalScrollIndicator={false}>
         <View className="mt-6 flex-row items-end justify-between px-2">
           <View>
@@ -111,9 +111,12 @@ export default function Ready() {
               {/* The cover in the deck's template (follows the deck's name, edits, photos and the brand kit). */}
               <SlideView
                 template={template}
+                design={deck.design}
                 source={cover?.source ?? client.cover}
                 title={cover?.title ?? deck.title}
+                caption={cover?.caption}
                 eyebrow={client.name}
+                kicker={deck.type}
                 index={0}
                 brand={b}
                 width={width - 32}
@@ -144,7 +147,7 @@ export default function Ready() {
 
         <View className="mt-3.5 h-[88px] flex-row items-center rounded-3xl border border-white bg-white/80">
           <View className="flex-1 items-center gap-1">
-            <Text className="font-jk-semibold text-[20px] text-ink">{new Set(slideList.map((s) => s.source)).size}</Text>
+            <Text className="font-jk-semibold text-[20px] text-ink">{photosIn(slideList)}</Text>
             <Text className="font-jk text-[12px] text-muted">Photos used</Text>
           </View>
           <PressableScale onPress={() => go('/templates')} scaleTo={0.95} accessibilityLabel={`Template: ${templateName}. Change template`} containerStyle={{ flex: 1 }} style={{ alignItems: 'center', gap: 4 }}>

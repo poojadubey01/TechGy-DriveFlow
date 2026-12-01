@@ -4,15 +4,15 @@ import { z } from 'zod';
 
 import { type Ctx, loadAuth, parse, publicPhotoPath } from '../context.js';
 import { brandKits, clients, decks, deckVisits, feedback, photos, users } from '../db/schema.js';
-import { ACCENTS, DECK_TYPES, MIN_DECK_PHOTOS, PHOTO_CHOICES, SLIDE_CHOICES, SLIDES_MAX, SLIDES_MIN, TEMPLATES } from '../domain/catalog.js';
+import { ACCENTS, DECK_TYPES, MIN_DECK_PHOTOS, PALETTES, PHOTO_CHOICES, SLIDE_CHOICES, SLIDE_LAYOUTS, SLIDES_MAX, SLIDES_MIN, TEMPLATES, TYPEFACES } from '../domain/catalog.js';
 import { isShareId, newToken, sha256 } from '../lib/crypto.js';
 import { deviceFromUserAgent } from '../lib/device.js';
 import { AppError, badRequest, forbidden, notFound, unauthorized } from '../lib/errors.js';
-import { brandFallback } from '../services/account.js';
+import { brandFallback, senderOf } from '../services/account.js';
 import { notify } from '../services/notify.js';
 import { photoSize } from '../services/photoSizes.js';
 import { photoQuery, sendPhoto } from './drive.js';
-import { withCoverTitle } from './decks.js';
+import { slidePhotoIds, withCoverTitle } from './decks.js';
 
 /** No sign-in: the client's view of a share link, its photos and visit tracking. Plus meta, health and feedback. */
 export async function publicRoutes(app: FastifyInstance, ctx: Ctx) {
@@ -38,7 +38,7 @@ export async function publicRoutes(app: FastifyInstance, ctx: Ctx) {
     const shareId = shareParam(req.params);
     const { deck, client, owner } = await sharedDeck(shareId);
     const [brand] = await db.select().from(brandKits).where(eq(brandKits.userId, owner.id));
-    const ids = [...new Set(deck.slides.map((s) => s.photoId))];
+    const ids = [...new Set(slidePhotoIds(deck.slides))];
     const live = ids.length
       ? await db
           .select({ id: photos.id })
@@ -50,11 +50,21 @@ export async function publicRoutes(app: FastifyInstance, ctx: Ctx) {
       title: deck.title,
       type: deck.type,
       template: deck.template,
+      design: deck.design ?? null,
       allowPdf: deck.shareAllowPdf,
       client: { name: client.name, meta: client.meta },
-      sender: { name: owner.name, email: owner.email, company: owner.company ?? undefined },
+      sender: senderOf(owner),
       brand: brand ? { on: brand.on, name: brand.name.trim() || brandFallback(owner), accent: brand.accent } : { on: false, name: brandFallback(owner), accent: '#0022FF' },
-      slides: withCoverTitle(deck).map((s) => ({ title: s.title, url: publicPhotoPath(deck.shareId, s.photoId), missing: !ok.has(s.photoId) })),
+      slides: withCoverTitle(deck).map((s) => ({
+        title: s.title,
+        caption: s.caption ?? null,
+        url: publicPhotoPath(deck.shareId, s.photoId),
+        missing: !ok.has(s.photoId),
+        layout: s.layout ?? null,
+        photo2: s.photo2Id ? { url: publicPhotoPath(deck.shareId, s.photo2Id), missing: !ok.has(s.photo2Id) } : null,
+        body: s.body ?? null,
+        facts: s.facts ?? [],
+      })),
     };
   });
 
@@ -62,7 +72,7 @@ export async function publicRoutes(app: FastifyInstance, ctx: Ctx) {
     const { shareId, photoId } = parse(z.object({ shareId: z.string().max(20), photoId: z.uuid() }), req.params);
     const { deck } = await sharedDeck(shareId);
     // Only photos that are actually on this deck's slides can be fetched through its link.
-    if (!deck.slides.some((s) => s.photoId === photoId)) throw notFound('That photo');
+    if (!slidePhotoIds(deck.slides).includes(photoId)) throw notFound('That photo');
     const [photo] = await db
       .select()
       .from(photos)
@@ -170,6 +180,13 @@ export async function publicRoutes(app: FastifyInstance, ctx: Ctx) {
   /* ------------------------------------------------------ meta & support */
 
   app.get('/health', async () => ({ ok: true, database: ctx.database.kind }));
+
+  /**
+   * The deck templates: what each looks like and what it suits. The app shows these in the chat and
+   * on the Templates screen, and Claude chooses from the same list when it writes a deck (`ai`),
+   * along with a palette, a typeface and a layout per slide.
+   */
+  app.get('/templates', async () => ({ templates: TEMPLATES, palettes: PALETTES, typefaces: TYPEFACES, layouts: SLIDE_LAYOUTS, ai: ctx.deckWriter.enabled }));
 
   /** Fixed lists (deck types, templates, accents, limits) so the app and API stay in step. */
   app.get('/meta', async () => ({

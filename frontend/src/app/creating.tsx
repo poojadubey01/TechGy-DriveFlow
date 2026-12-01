@@ -14,6 +14,7 @@ import { type Step, StepsCard } from '@/components/StepsCard';
 import { PillButton } from '@/components/ui/Button';
 import { TopBar } from '@/components/ui/TopBar';
 import { useBrand } from '@/data/brand';
+import { photosIn } from '@/data/clients';
 import { useDeckSlides } from '@/data/deckEdits';
 import { haptic } from '@/hooks/haptics';
 import { useDeckRoute } from '@/hooks/useDeckRoute';
@@ -34,7 +35,7 @@ export default function Creating() {
   const brand = useBrand();
   const slideList = useDeckSlides(deck);
   const slides = slideList.length;
-  const photosUsed = new Set(slideList.map((s) => s.source)).size;
+  const photosUsed = photosIn(slideList);
   const insets = useSafeAreaInsets();
   const { height } = useWindowDimensions();
 
@@ -92,7 +93,7 @@ export default function Creating() {
       </View>
 
       {/* Scrolls on short phones; the buttons stay pinned below. */}
-      <FadeEdges start={16} end={22}>
+      <FadeEdges start={16} end={22} backdrop={{ color: colors.canvas, blobs: BLOBS }}>
       <ScrollView className="flex-1" contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 24 }} showsVerticalScrollIndicator={false}>
         <View className="mt-6 flex-row items-end justify-between px-2">
           <View>
@@ -105,7 +106,7 @@ export default function Creating() {
             </View>
           </View>
           <View className="mb-3 h-[30px] justify-center rounded-full bg-brand px-3.5">
-            <Text className="font-jk-semibold text-[13px] text-white">{secondsLeft > 0 ? `~${secondsLeft} sec left` : 'Done'}</Text>
+            <Text className="font-jk-semibold text-[13px] text-white">{secondsLeft > 0 ? `About ${secondsLeft} sec left` : 'Done'}</Text>
           </View>
         </View>
 

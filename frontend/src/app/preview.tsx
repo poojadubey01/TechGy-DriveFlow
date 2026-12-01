@@ -22,6 +22,9 @@ import { FadeEdges } from '@/components/FadeEdges';
 
 const GAP = 14;
 
+/** Preview's page colour (a soft grey, like a PDF reader). */
+const PAGE_BG = '#E9EBF1';
+
 /** 07 Preview — the generated deck shown like a PDF: one 16:9 page after another. */
 export default function Preview() {
   const { deck, client } = useDeckRoute();
@@ -50,16 +53,29 @@ export default function Preview() {
   };
 
   const download = (ready: () => void) =>
-    downloadWithToast(() => downloadDeckPdf(client, slides, { deck: deck.title, onReady: ready, brand: b, template }), setToast);
+    downloadWithToast(() => downloadDeckPdf(client, slides, { deck: deck.title, kind: deck.type, onReady: ready, brand: b, template, design: deck.design, sender: deck.sender }), setToast);
 
   const renderPage = ({ item, index }: { item: DeckSlide; index: number }) => (
     <View style={{ borderRadius: 14, boxShadow: shadow.card }} accessible accessibilityLabel={`Page ${index + 1}: ${item.title}`}>
-      <SlideView template={template} source={item.source} title={item.title} eyebrow={client.name} index={index} total={slides.length} brand={b} width={pageW} height={pageH} radius={14} />
+      <SlideView
+        template={template}
+        design={deck.design}
+        {...item}
+        eyebrow={client.name}
+        kicker={deck.type}
+        sender={deck.sender}
+        index={index}
+        total={slides.length}
+        brand={b}
+        width={pageW}
+        height={pageH}
+        radius={14}
+      />
     </View>
   );
 
   return (
-    <View className="flex-1" style={{ backgroundColor: '#E9EBF1' }}>
+    <View className="flex-1" style={{ backgroundColor: PAGE_BG }}>
       <StatusBar style="dark" />
       <View className="px-5 pb-1" style={{ paddingTop: insets.top + 10 }}>
         <TopBar
@@ -82,7 +98,7 @@ export default function Preview() {
         </View>
       </View>
 
-      <FadeEdges start={16} end={24}>
+      <FadeEdges start={16} end={24} backdrop={{ color: PAGE_BG }}>
       <FlatList
         data={slides}
         keyExtractor={(_, i) => String(i)}
