@@ -9,7 +9,8 @@ export type Understanding = {
   slides: number | null;
   /** "Best of everything" / "Exteriors" / "Interiors" / "Night renders", or the person's own words. */
   photoChoice: string | null;
-  template: 'classic' | 'editorial' | 'split' | 'bold' | null;
+  /** A template id, or 'auto' when the person asked DriveFlow to choose. */
+  template: 'classic' | 'editorial' | 'split' | 'bold' | 'auto' | null;
   reply: string;
 };
 

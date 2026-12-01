@@ -1,8 +1,9 @@
 import type { SlideRow } from '../db/schema.js';
-import { MIN_DECK_PHOTOS, type PhotoKind } from './catalog.js';
+import { CLOSING_TITLE, MIN_DECK_PHOTOS, type PhotoKind } from './catalog.js';
+import { isNight, matchesKind, matchWords, type PhotoLabels } from './photoLabels.js';
 
-/** What the deck builder needs to know about a photo. */
-export type PhotoInfo = { id: string; kind: string | null };
+/** What the deck builder needs to know about a photo: its id and labels (kind, scene, tags…). */
+export type PhotoInfo = PhotoLabels & { id: string };
 
 /** Reads text like "pool and garden", "the kitchen" or a file name as a kind of photo. */
 export function kindFromText(text: string): { kind: PhotoKind; label: string } | null {
@@ -13,28 +14,48 @@ export function kindFromText(text: string): { kind: PhotoKind; label: string } |
   return null;
 }
 
-const CHOICE_KIND: Record<string, { kind: PhotoKind; label: string }> = {
-  Exteriors: { kind: 'exterior', label: 'exterior shots' },
-  Interiors: { kind: 'interior', label: 'interiors' },
-  'Night renders': { kind: 'night', label: 'night renders' },
+const CHOICE_KIND: Record<string, { kind: PhotoKind; label: string; one: string }> = {
+  Exteriors: { kind: 'exterior', label: 'exterior photos', one: 'exterior photo' },
+  Interiors: { kind: 'interior', label: 'interior photos', one: 'interior photo' },
+  'Night renders': { kind: 'night', label: 'night photos', one: 'night photo' },
 };
 
+/** True for the answers the chat offers as buttons ("Exteriors", "Best of everything"…). */
+export const isPhotoChoiceButton = (choice: string) => choice === 'Best of everything' || choice in CHOICE_KIND;
+
+const ALL_NOTE = 'so here are all the photos. Remove any you don’t want.';
+
 /**
- * The photos to propose for an answer to "which photos?". If there are fewer than MIN_DECK_PHOTOS of
- * that kind, it tops up with the client's other photos and says so in `note`. Same rules as the app.
+ * The photos to propose for an answer to "which photos?", using each photo's labels (from the photo
+ * analysis). A kind returns only photos of that kind, never others: "Exteriors" is every outside view
+ * (daytime first, then night), "Interiors" only rooms. With fewer than MIN_DECK_PHOTOS the deck repeats
+ * them, and `note` says so; with none, all photos come back for the user to trim. Typed words
+ * ("pool and garden") narrow by what the photos show. Same rules as the app.
  */
 export function pickPhotos<T extends PhotoInfo>(gallery: readonly T[], choice: string): { photos: T[]; note?: string } {
   if (choice === 'Best of everything') return { photos: [...gallery] };
-  const wanted = CHOICE_KIND[choice] ?? kindFromText(choice);
-  if (!wanted) return { photos: [...gallery], note: 'I couldn’t match that to a type of photo, so here are all of them.' };
-  const match = gallery.filter((p) => p.kind === wanted.kind);
-  if (match.length >= MIN_DECK_PHOTOS) return { photos: match };
-  const rest = gallery.filter((p) => !match.includes(p)).slice(0, MIN_DECK_PHOTOS + 1 - match.length);
-  const found =
-    match.length === 0
-      ? `I couldn’t find ${wanted.label}`
-      : `I found only ${match.length} ${match.length === 1 ? wanted.label.replace(/s$/, '') : wanted.label}`;
-  return { photos: [...match, ...rest], note: `${found}, so I added some of your best photos.` };
+  const button = CHOICE_KIND[choice];
+  const typed = button ? null : kindFromText(choice);
+  if (!button && !typed) {
+    const byWords = matchWords(gallery, choice);
+    if (byWords.length) return { photos: byWords };
+    return { photos: [...gallery], note: `I couldn’t match “${choice}” to your photos, ${ALL_NOTE}` };
+  }
+  const kind = (button ?? typed)!.kind;
+  const label = button ?? { label: 'matching photos', one: 'matching photo' };
+  let match = gallery.filter((p) => matchesKind(p, kind));
+  // Typed words narrow within the kind ("the pool" → the pool shots, not every exterior).
+  if (!button) {
+    const narrowed = matchWords(match, choice);
+    if (narrowed.length) match = narrowed;
+  } else if (kind === 'exterior') {
+    match = [...match.filter((p) => !isNight(p)), ...match.filter((p) => isNight(p))];
+  }
+  if (match.length === 0) return { photos: [...gallery], note: `I couldn’t find any ${label.label} for this client, ${ALL_NOTE}` };
+  if (match.length < MIN_DECK_PHOTOS) {
+    return { photos: match, note: `I found only ${match.length} ${match.length === 1 ? label.one : label.label}, so the slides will repeat ${match.length === 1 ? 'it' : 'them'}.` };
+  }
+  return { photos: match };
 }
 
 /** Slide titles by what the photo shows. Neutral wording, so they fit villas, towers and townships. */
@@ -54,7 +75,8 @@ export function coverTitle(client: { name: string; meta: string }, type: string)
 
 /**
  * `count` slides cycling through `photos`. The cover gets `cover` (the deck's name); every other
- * slide gets a title that matches what its photo shows.
+ * slide gets a title that matches what its photo shows; the last is the Thank you page (over the
+ * cover photo), where the app shows the agent's contact details.
  */
 export function buildSlides(photos: readonly PhotoInfo[], count: number, cover: string): SlideRow[] {
   if (photos.length === 0) return [];
@@ -62,6 +84,7 @@ export function buildSlides(photos: readonly PhotoInfo[], count: number, cover: 
   return Array.from({ length: count }, (_, i) => {
     const photo = photos[i % photos.length]!;
     if (i === 0) return { photoId: photo.id, title: cover };
+    if (i === count - 1) return { photoId: photos[0]!.id, title: CLOSING_TITLE, layout: 'closing' };
     const kind = asKind(photo.kind);
     const list = KIND_TITLES[kind];
     return { photoId: photo.id, title: list[used[kind]++ % list.length]! };

@@ -108,7 +108,7 @@ export default function Activity() {
                   accessibilityLabel={`Slide ${i + 1}, ${s.title}: ${formatDuration(secs)}${i === top ? ', most viewed' : ''}`}
                   style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 10, borderBottomWidth: i === slides.length - 1 ? 0 : 1, borderBottomColor: colors.line }}
                 >
-                  <SlideView template={template} source={s.source} title={s.title} eyebrow={client.name} index={i} brand={b} width={72} radius={7} titleLines={1} />
+                  <SlideView template={template} design={deck.design} {...s} eyebrow={client.name} index={i} brand={b} width={72} radius={7} titleLines={1} />
                   <View style={{ flex: 1 }}>
                     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                       <Text className="flex-1 font-jk-medium text-[13px] text-ink" numberOfLines={1}>

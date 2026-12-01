@@ -17,6 +17,7 @@ import { IconButton, PillButton } from '@/components/ui/Button';
 import { PressableScale } from '@/components/ui/PressableScale';
 import { Toast, type ToastMessage } from '@/components/ui/Toast';
 import type { DeckSlide } from '@/data/clients';
+import { designFromApi, slideExtras } from '@/data/deckDesign';
 import { downloadDeckPdf, downloadWithToast } from '@/lib/deckPdf';
 import { colors, fonts, glow, shadow } from '@/theme/tokens';
 
@@ -156,7 +157,15 @@ export default function SharedDeck() {
   if (load.state === 'error') return <Notice title="Couldn’t open the deck" body={load.message ?? 'Check your connection and try again.'} canBack={preview} />;
 
   const { deck } = load;
-  const slides: DeckSlide[] = deck.slides.map((s) => ({ source: { id: s.url, uri: apiUrl(s.url), kind: null }, title: s.title, missing: s.missing || undefined }));
+  const slides: DeckSlide[] = deck.slides.map((s) => ({
+    source: { id: s.url, uri: apiUrl(s.url), kind: null },
+    title: s.title,
+    caption: s.caption || undefined,
+    missing: s.missing || s.photo2?.missing || undefined,
+    ...slideExtras(s),
+    source2: s.photo2 ? { id: s.photo2.url, uri: apiUrl(s.photo2.url), kind: null } : undefined,
+  }));
+  const design = designFromApi(deck.design);
   const sender = deck.sender;
   const client = deck.client;
   const brand = deck.brand;
@@ -171,7 +180,7 @@ export default function SharedDeck() {
     if (busy) return;
     setBusy(true);
     await downloadWithToast(async () => {
-      const result = await downloadDeckPdf(client, slides, { deck: deck.title, brand: b, template: deck.template });
+      const result = await downloadDeckPdf(client, slides, { deck: deck.title, kind: deck.type, brand: b, template: deck.template, design, sender });
       const v = visit.current;
       if (v) api(`/public/visits/${v.id}/download`, { method: 'POST', body: { token: v.token } }).catch(() => undefined);
       return result;
@@ -189,7 +198,20 @@ export default function SharedDeck() {
 
   const renderPage = ({ item, index }: { item: DeckSlide; index: number }) => (
     <View style={{ alignSelf: 'center', borderRadius: 16, boxShadow: shadow.card }} accessible accessibilityLabel={`Slide ${index + 1}: ${item.title}`}>
-      <SlideView template={deck.template} source={item.source} title={item.title} eyebrow={client.name} index={index} total={slides.length} brand={b} width={pageW} height={pageH} radius={16} />
+      <SlideView
+        template={deck.template}
+        design={design}
+        {...item}
+        eyebrow={client.name}
+        kicker={deck.type}
+        sender={sender}
+        index={index}
+        total={slides.length}
+        brand={b}
+        width={pageW}
+        height={pageH}
+        radius={16}
+      />
     </View>
   );
 
@@ -224,7 +246,7 @@ export default function SharedDeck() {
           </PressableScale>
         </View>
       ) : null}
-      <FadeEdges start={preview ? 16 : insets.top + 12} end={hasBar ? insets.bottom + 96 : 24}>
+      <FadeEdges start={preview ? 16 : insets.top + 12} end={hasBar ? insets.bottom + 96 : 24} backdrop={{ color: colors.canvas, blobs: BLOBS }}>
         <FlatList
           data={slides}
           keyExtractor={(_, i) => String(i)}

@@ -79,7 +79,7 @@ export default function Home() {
       <StatusBar style="dark" />
       <GlowBackground blobs={BLOBS} />
 
-      <FadeEdges startInset={insets.top + 58} start={24} end={insets.bottom + 96}>
+      <FadeEdges startInset={insets.top + 58} start={24} end={insets.bottom + 96} backdrop={{ color: colors.canvas, blobs: BLOBS }}>
       <Animated.ScrollView
         onScroll={onScroll}
         scrollEventThrottle={16}

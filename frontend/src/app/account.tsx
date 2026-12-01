@@ -1,6 +1,6 @@
 import { LinearGradient } from 'expo-linear-gradient';
 import { router } from 'expo-router';
-import { Building2, KeyRound, Mail, Trash2, User as UserIcon } from 'lucide-react-native';
+import { Building2, Globe, KeyRound, Mail, Phone, Trash2, User as UserIcon } from 'lucide-react-native';
 import { useState } from 'react';
 import { Text, View } from 'react-native';
 
@@ -13,12 +13,15 @@ import { updateProfile } from '@/services/account';
 import { haptic } from '@/hooks/haptics';
 import { colors, shadow } from '@/theme/tokens';
 
-/** Account — edit name and company, change password, delete account. */
+/** Account — edit name, company and the contact details on decks; change password, delete account. */
 export default function Account() {
   const { user } = useSession();
   const [name, setName] = useState(user?.name ?? '');
   const [company, setCompany] = useState(user?.company ?? '');
+  const [phone, setPhone] = useState(user?.phone ?? '');
+  const [website, setWebsite] = useState(user?.website ?? '');
   const [error, setError] = useState<string | null>(null);
+  const [contactError, setContactError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
   if (!user) {
@@ -31,7 +34,7 @@ export default function Account() {
 
   // Google-only accounts have no DriveFlow password to change.
   const google = user.provider === 'google' && !user.hasPassword;
-  const dirty = name.trim() !== user.name || company.trim() !== (user.company ?? '');
+  const dirty = name.trim() !== user.name || company.trim() !== (user.company ?? '') || phone.trim() !== (user.phone ?? '') || website.trim() !== (user.website ?? '');
 
   const save = async () => {
     if (name.trim().length < 2) {
@@ -41,11 +44,14 @@ export default function Account() {
     }
     setSaving(true);
     try {
-      await updateProfile({ name: name.trim(), company: company.trim() });
+      await updateProfile({ name: name.trim(), company: company.trim(), phone: phone.trim(), website: website.trim() });
       haptic.success();
       router.back();
     } catch (e) {
-      setError(errorMessage(e, 'Could not save your changes. Try again.'));
+      const message = errorMessage(e, 'Could not save your changes. Try again.');
+      // Phone and website problems show under the contact fields.
+      if (/phone|website/i.test(message)) setContactError(message);
+      else setError(message);
       haptic.warn();
     } finally {
       setSaving(false);
@@ -99,6 +105,40 @@ export default function Account() {
           hint="Used as your brand name on decks unless you set one in Brand kit."
         />
         <TextField label="Email" icon={Mail} value={user.email} editable={false} hint="This is your sign-in email. Contact support to change it." />
+      </View>
+
+      <SectionLabel text="Contact on your decks" />
+      <View className="gap-4">
+        <TextField
+          label="Phone"
+          icon={Phone}
+          value={phone}
+          onChangeText={(t) => {
+            setPhone(t.slice(0, 30));
+            setContactError(null);
+          }}
+          placeholder="Optional, e.g. +91 98765 43210"
+          keyboardType="phone-pad"
+          autoComplete="tel"
+          textContentType="telephoneNumber"
+        />
+        <TextField
+          label="Website"
+          icon={Globe}
+          value={website}
+          onChangeText={(t) => {
+            setWebsite(t.slice(0, 100));
+            setContactError(null);
+          }}
+          placeholder="Optional, e.g. yourcompany.com"
+          autoCapitalize="none"
+          autoCorrect={false}
+          keyboardType="url"
+          autoComplete="url"
+          textContentType="URL"
+          error={contactError}
+          hint="Every deck ends on a Thank you page with your name, company, email and these."
+        />
       </View>
 
       <SectionLabel text="Security" />

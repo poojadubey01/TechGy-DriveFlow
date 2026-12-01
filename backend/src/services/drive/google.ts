@@ -2,10 +2,14 @@ import { Readable } from 'node:stream';
 import type { ReadableStream as WebReadableStream } from 'node:stream/web';
 
 import { AppError } from '../../lib/errors.js';
-import type { DriveFolderInfo, DriveImage, DriveSource } from './types.js';
+import type { DriveDoc, DriveFolderInfo, DriveImage, DriveSource } from './types.js';
 
 const API = 'https://www.googleapis.com/drive/v3';
 const FOLDER = 'application/vnd.google-apps.folder';
+const GOOGLE_DOC = 'application/vnd.google-apps.document';
+/** Notes files DriveFlow reads: plain text and Markdown (some uploads arrive as octet-stream: then the name decides). */
+const TEXT_TYPES = ['text/plain', 'text/markdown', 'text/x-markdown'];
+const TEXT_NAME = /\.(txt|md|markdown)$/i;
 
 type FilesPage = {
   nextPageToken?: string;
@@ -71,6 +75,32 @@ export class GoogleDriveSource implements DriveSource {
       height: f.imageMediaMetadata?.height ?? null,
       modifiedTime: f.modifiedTime ?? null,
     }));
+  }
+
+  async listDocs(folderId: string): Promise<DriveDoc[]> {
+    const types = [...TEXT_TYPES, GOOGLE_DOC, 'application/octet-stream'].map((t) => `mimeType = ${quote(t)}`).join(' or ');
+    const files = await this.list(`${quote(folderId)} in parents and trashed = false and (${types})`, 'name');
+    return files
+      .filter((f) => f.mimeType === GOOGLE_DOC || TEXT_TYPES.includes(f.mimeType) || TEXT_NAME.test(f.name))
+      .map((f) => ({ id: f.id, name: f.name, mimeType: f.mimeType, modifiedTime: f.modifiedTime ?? null }));
+  }
+
+  async readDoc(doc: DriveDoc, maxChars: number): Promise<string> {
+    const id = encodeURIComponent(doc.id);
+    const url = doc.mimeType === GOOGLE_DOC ? `${API}/files/${id}/export?mimeType=text%2Fplain` : `${API}/files/${id}?alt=media&supportsAllDrives=true`;
+    const res = await this.get(url);
+    if (!res.body) return '';
+    // Read only as much as is needed (a stray 50 MB "notes" file shouldn't be downloaded whole).
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let text = '';
+    while (text.length < maxChars) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      text += decoder.decode(value, { stream: true });
+    }
+    await reader.cancel().catch(() => undefined);
+    return text.slice(0, maxChars);
   }
 
   async download(fileId: string) {

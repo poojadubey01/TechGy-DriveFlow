@@ -4,6 +4,7 @@ import { api } from '@/api/client';
 import { apiUrl } from '@/api/config';
 import type { ApiClientDetail, ApiClientSummary, ApiPhoto } from '@/api/types';
 
+import type { SlideFact, SlideLayout } from './deckDesign';
 import { createStore } from './store';
 
 type PhotoKind = 'exterior' | 'interior' | 'night';
@@ -11,8 +12,19 @@ type PhotoKind = 'exterior' | 'interior' | 'night';
 /**
  * A photo from Drive (served by the API). It is also a valid expo-image `source`: `{ uri }`.
  * The same photo id always gives the same object, so photos can be compared with ===.
+ * `scene`, `night`, `subject`, `caption` and `tags` say what it shows (the API's photo analysis).
  */
-export type Asset = { readonly id: string; readonly uri: string; readonly kind: PhotoKind | null; readonly name?: string };
+export type Asset = {
+  readonly id: string;
+  readonly uri: string;
+  readonly kind: PhotoKind | null;
+  readonly name?: string;
+  readonly scene?: 'exterior' | 'interior' | 'other' | null;
+  readonly night?: boolean | null;
+  readonly subject?: string | null;
+  readonly caption?: string | null;
+  readonly tags?: readonly string[];
+};
 
 export type Client = {
   id: string;
@@ -24,16 +36,30 @@ export type Client = {
   cover: Asset | null;
   gallery: readonly Asset[];
   decks: number;
+  /** README / notes files in the client's Drive folder that Claude reads when it writes decks. */
+  notes?: readonly string[];
 };
 
 const registry = new Map<string, Asset>();
 
 /** The app's Asset for an API photo (reused while nothing about it changed). */
-export function toAsset(p: Pick<ApiPhoto, 'id' | 'url' | 'kind'> & { name?: string }): Asset {
+export function toAsset(p: Pick<ApiPhoto, 'id' | 'url' | 'kind'> & Partial<Pick<ApiPhoto, 'name' | 'scene' | 'night' | 'subject' | 'caption' | 'tags'>>): Asset {
   const uri = apiUrl(p.url);
   const known = registry.get(p.id);
-  if (known && known.uri === uri && known.kind === p.kind) return known;
-  const asset: Asset = { id: p.id, uri, kind: p.kind, name: p.name };
+  const labels = { scene: p.scene ?? null, night: p.night ?? null, subject: p.subject ?? null, caption: p.caption ?? null, tags: p.tags ?? [] };
+  if (
+    known &&
+    known.uri === uri &&
+    known.kind === p.kind &&
+    known.scene === labels.scene &&
+    known.night === labels.night &&
+    known.subject === labels.subject &&
+    known.caption === labels.caption &&
+    (known.tags ?? []).join('|') === labels.tags.join('|')
+  ) {
+    return known;
+  }
+  const asset: Asset = { id: p.id, uri, kind: p.kind, name: p.name, ...labels };
   registry.set(p.id, asset);
   return asset;
 }
@@ -79,7 +105,7 @@ const store = createStore<ClientsState>({ list: [], status: 'idle' });
 
 function fromApi(s: ApiClientSummary, d?: ApiClientDetail): Client {
   const gallery = (d?.photos ?? []).map(toAsset);
-  return { id: s.id, name: s.name, meta: d?.meta ?? s.meta, photos: s.photos, decks: s.decks, cover: s.cover ? toAsset(s.cover) : (gallery[0] ?? null), gallery };
+  return { id: s.id, name: s.name, meta: d?.meta ?? s.meta, photos: s.photos, decks: s.decks, cover: s.cover ? toAsset(s.cover) : (gallery[0] ?? null), gallery, notes: (d?.notes ?? []).map((n) => n.name) };
 }
 
 let loading: Promise<void> | null = null;
@@ -147,38 +173,110 @@ export type DeckType = (typeof deckTypes)[number];
 
 export const photoChoices = ['Best of everything', 'Exteriors', 'Interiors', 'Night renders'] as const;
 
-const CHOICE_KIND: Record<string, { kind: PhotoKind; label: string }> = {
-  Exteriors: { kind: 'exterior', label: 'exterior shots' },
-  Interiors: { kind: 'interior', label: 'interiors' },
-  'Night renders': { kind: 'night', label: 'night renders' },
+const CHOICE_KIND: Record<string, { kind: PhotoKind; label: string; one: string }> = {
+  Exteriors: { kind: 'exterior', label: 'exterior photos', one: 'exterior photo' },
+  Interiors: { kind: 'interior', label: 'interior photos', one: 'interior photo' },
+  'Night renders': { kind: 'night', label: 'night photos', one: 'night photo' },
 };
 
+/** True for the answers the chat offers as buttons: those are answered on the phone, instantly. */
+export const isPhotoChoiceButton = (choice: string) => (photoChoices as readonly string[]).includes(choice);
+
 /** Reads a typed answer like "pool and garden" or "the kitchen" as a kind of photo. */
-function kindFromText(text: string): { kind: PhotoKind; label: string } | null {
+function kindFromText(text: string): PhotoKind | null {
   const t = text.toLowerCase();
-  if (/\b(night|evening|dusk|lit|lights?)\b/.test(t)) return { kind: 'night', label: 'night shots' };
-  if (/\b(interiors?|inside|indoors?|living|kitchens?|dining|bed(room)?s?|suites?|lobby|rooms?|bath(room)?s?)\b/.test(t)) return { kind: 'interior', label: 'interiors' };
-  if (/\b(exteriors?|outside|outdoors?|fa[cç]ades?|pools?|gardens?|elevations?|front|aerial|views?|buildings?)\b/.test(t)) return { kind: 'exterior', label: 'exterior shots' };
+  if (/\b(night|evening|dusk|lit|lights?)\b/.test(t)) return 'night';
+  if (/\b(interiors?|inside|indoors?|living|kitchens?|dining|bed(room)?s?|suites?|lobby|rooms?|bath(room)?s?)\b/.test(t)) return 'interior';
+  if (/\b(exteriors?|outside|outdoors?|fa[cç]ades?|pools?|gardens?|elevations?|front|aerial|views?|buildings?)\b/.test(t)) return 'exterior';
   return null;
 }
 
-/** Fewest photos a deck can be built from. */
+/** Inside or outside; photos without a scene go by their kind (a night shot counts as outside). */
+function sceneOf(a: Asset): 'exterior' | 'interior' | 'other' | null {
+  if (a.scene) return a.scene;
+  if (a.kind === 'interior') return 'interior';
+  return a.kind ? 'exterior' : null;
+}
+const isNight = (a: Asset) => a.night ?? a.kind === 'night';
+const matchesKind = (a: Asset, kind: PhotoKind) => (kind === 'night' ? isNight(a) && sceneOf(a) !== 'other' : sceneOf(a) === kind);
+
+const STOP = new Set(['a', 'an', 'and', 'the', 'of', 'with', 'for', 'some', 'show', 'only', 'just', 'use', 'photos', 'photo', 'pictures', 'picture', 'pics', 'shots', 'shot', 'images', 'image', 'me', 'please', 'all', 'any', 'in', 'on', 'or']);
+const words = (text: string) =>
+  text
+    .toLowerCase()
+    .replace(/\.(jpe?g|png|webp|heic)$/, '')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter((w) => w.length > 1 && !STOP.has(w))
+    .map((w) => w.replace(/(ies)$/, 'y').replace(/([^s])s$/, '$1'));
+
+/** Photos whose labels mention the words of a typed answer, best matches first. */
+function matchWords(photos: readonly Asset[], text: string): Asset[] {
+  const wanted = new Set(words(text));
+  if (!wanted.size) return [];
+  return photos
+    .map((a) => {
+      const has = new Set(words([a.subject ?? '', a.caption ?? '', ...(a.tags ?? []), a.name ?? ''].join(' ')));
+      return { a, hits: [...wanted].filter((w) => has.has(w)).length };
+    })
+    .filter((x) => x.hits > 0)
+    .sort((x, y) => y.hits - x.hits)
+    .map((x) => x.a);
+}
+
+/** Fewest photos a deck is built from when the client has more (a kind with fewer is used as it is). */
 export const MIN_DECK_PHOTOS = 3;
 
+const ALL_NOTE = 'so here are all the photos. Remove any you don’t want.';
+
 /**
- * The photos the assistant proposes for an answer to "which photos?". If the folder has fewer than
- * MIN_DECK_PHOTOS of that kind, it tops up with the client's best photos and says so in `note`.
- * (Same rules as the API's POST /clients/:id/pick-photos, run here so the chat answers instantly.)
+ * The photos the assistant proposes for an answer to "which photos?", by what each photo shows.
+ * A kind returns only that kind, never others: "Exteriors" is every outside view (daytime first,
+ * then night), "Interiors" only rooms. With fewer than MIN_DECK_PHOTOS the slides repeat them (and
+ * `note` says so); with none, all photos come back for the user to trim. Typed words narrow by what
+ * the photos show. Same rules as the API's POST /clients/:id/pick-photos, run here so the buttons
+ * answer instantly.
  */
 export function pickPhotos(client: Client, choice: string): { photos: Asset[]; note?: string } {
-  if (choice === 'Best of everything') return { photos: [...client.gallery] };
-  const wanted = CHOICE_KIND[choice] ?? kindFromText(choice);
-  if (!wanted) return { photos: [...client.gallery], note: 'I couldn’t match that to a type of photo, so here are all of them.' };
-  const match = client.gallery.filter((a) => a.kind === wanted.kind);
-  if (match.length >= MIN_DECK_PHOTOS) return { photos: match };
-  const rest = client.gallery.filter((a) => !match.includes(a)).slice(0, MIN_DECK_PHOTOS + 1 - match.length);
-  const found = match.length === 0 ? `I couldn’t find ${wanted.label}` : `I found only ${match.length} ${match.length === 1 ? wanted.label.replace(/s$/, '') : wanted.label}`;
-  return { photos: [...match, ...rest], note: `${found}, so I added some of your best photos.` };
+  const gallery = client.gallery;
+  if (choice === 'Best of everything') return { photos: [...gallery] };
+  const button = CHOICE_KIND[choice];
+  const typed = button ? null : kindFromText(choice);
+  if (!button && !typed) {
+    const byWords = matchWords(gallery, choice);
+    if (byWords.length) return { photos: byWords };
+    return { photos: [...gallery], note: `I couldn’t match “${choice}” to your photos, ${ALL_NOTE}` };
+  }
+  const kind = button?.kind ?? typed!;
+  const label = button ?? { label: 'matching photos', one: 'matching photo' };
+  let match = gallery.filter((a) => matchesKind(a, kind));
+  if (!button) {
+    const narrowed = matchWords(match, choice);
+    if (narrowed.length) match = narrowed;
+  } else if (kind === 'exterior') {
+    match = [...match.filter((a) => !isNight(a)), ...match.filter((a) => isNight(a))];
+  }
+  if (match.length === 0) return { photos: [...gallery], note: `I couldn’t find any ${label.label} for this client, ${ALL_NOTE}` };
+  if (match.length < MIN_DECK_PHOTOS) {
+    return { photos: match, note: `I found only ${match.length} ${match.length === 1 ? label.one : label.label}, so the slides will repeat ${match.length === 1 ? 'it' : 'them'}.` };
+  }
+  return { photos: match };
+}
+
+/**
+ * Photos for any answer to "which photos?". The buttons are answered on the phone; typed answers
+ * ("the pool and the garden") go to the API, which reads them with Claude against what each photo
+ * shows. Offline, or when the API can't tell, the phone's rules answer.
+ */
+export async function pickPhotosFor(client: Client, choice: string): Promise<{ photos: Asset[]; note?: string }> {
+  if (choice === 'Best of everything' || isPhotoChoiceButton(choice)) return pickPhotos(client, choice);
+  try {
+    const res = await api<{ photos: ApiPhoto[]; note: string | null }>(`/clients/${client.id}/pick-photos`, { method: 'POST', body: { choice }, timeoutMs: 20_000 });
+    if (res.photos.length) return { photos: res.photos.map((p) => toAsset(p)), note: res.note ?? undefined };
+  } catch {
+    // Offline or an older API: fall through to the phone's rules.
+  }
+  return pickPhotos(client, choice);
 }
 export const slideChoices = ['8 slides', '12 slides', '15 slides'] as const;
 
@@ -206,7 +304,27 @@ const KIND_TITLES: Record<PhotoKind, readonly string[]> = {
   night: ['Evenings at home', 'Lit up after dark', 'Quiet nights, warm light'],
 };
 
-export type DeckSlide = { source: Asset; title: string; /** The photo was removed from Drive. */ missing?: boolean };
+export type DeckSlide = {
+  source: Asset;
+  title: string;
+  /** A line under the title, written by Claude when it wrote the deck. */
+  caption?: string;
+  /** The photo was removed from Drive. */
+  missing?: boolean;
+  /** How Claude laid the slide out (none = cover first, photo elsewhere; see data/deckDesign.ts). */
+  layout?: SlideLayout;
+  /** The second photo of a 'pair' slide. */
+  source2?: Asset;
+  /** The paragraph of a 'feature' or 'text' slide. */
+  body?: string;
+  /** Facts on a 'text' slide ("48 villas" / "Homes"). */
+  facts?: SlideFact[];
+};
+
+/** How many different photos a deck's slides show (a pair slide shows two). */
+export function photosIn(slides: readonly DeckSlide[]): number {
+  return new Set(slides.flatMap((s) => (s.source2 ? [s.source.id, s.source2.id] : [s.source.id]))).size;
+}
 
 /** Default name for a new deck, e.g. "Residential tower proposal". */
 export function coverTitle(client: Pick<Client, 'name' | 'meta'>, type: string) {

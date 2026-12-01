@@ -51,9 +51,12 @@ describe('building decks', () => {
     expect((await create({ clientId: id, type: 'Portfolio', template: 'neon' })).status).toBe(400);
 
     const detail = (await call(t.app, 'GET', `/clients/${id}`, { token })).body;
-    const two = await create({ clientId: id, type: 'Portfolio', photoIds: detail.photos.slice(0, 2).map((p: { id: string }) => p.id) });
-    expect(two.status).toBe(400);
-    expect(two.body.error.code).toBe('too_few_photos');
+    // Fewer than three photos is fine (a client may have only two exteriors): the slides repeat them.
+    const pair = detail.photos.slice(0, 2).map((p: { id: string }) => p.id);
+    const two = await create({ clientId: id, type: 'Portfolio', slides: 5, photoIds: pair });
+    expect(two.status).toBe(201);
+    expect(two.body.slideList.map((s: { photoId: string }) => s.photoId)).toEqual([pair[0], pair[1], pair[0], pair[1], pair[0]]);
+    expect((await call(t.app, 'DELETE', `/decks/${two.body.id}`, { token })).status).toBe(204);
 
     const otherClient = (await call(t.app, 'GET', `/clients/${clients.byName('Reliance Elysium').id}`, { token })).body.photos[0].id;
     const mixed = await create({ clientId: id, type: 'Portfolio', photoIds: [...detail.photos.slice(0, 3).map((p: { id: string }) => p.id), otherClient] });

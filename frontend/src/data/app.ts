@@ -1,7 +1,8 @@
 import { api } from '@/api/client';
-import type { ApiDeckDetail, ApiDeckSummary, ApiNotification } from '@/api/types';
+import type { ApiDeckDetail, ApiDeckSummary, ApiNewDeck, ApiNotification, ApiSender } from '@/api/types';
 
 import { type Asset, bumpClientDecks, type Client, type DeckType, findClient, slidePhoto } from './clients';
+import { type DeckDesign, designFromApi } from './deckDesign';
 import { createStore, dayLabel, relativeTime } from './store';
 
 /* ------------------------------------------------------------------ decks */
@@ -16,6 +17,8 @@ export type Deck = {
   /** The deck's name. It is also the cover slide's title (Ready, Preview, PDF, client view). */
   title: string;
   template: DeckTemplate;
+  /** Palette and title typeface Claude chose for the project; null = the brand look. */
+  design: DeckDesign | null;
   /** Current slide count (changes when slides are removed in Edit deck). */
   slides: number;
   /** Slide count as built, what "Reset" in Edit deck goes back to. */
@@ -31,8 +34,8 @@ export type Deck = {
   share: { active: boolean; allowPdf: boolean };
   /** How many times the client opened the share link. */
   opens: number;
-  /** Who shared it (from the deck's detail). */
-  sender?: { name: string; email: string };
+  /** Who shared it (from the deck's detail): the contact section of the Thank you page. */
+  sender?: ApiSender;
 };
 
 export function deckFromApi(d: ApiDeckSummary | ApiDeckDetail): Deck {
@@ -43,6 +46,7 @@ export function deckFromApi(d: ApiDeckSummary | ApiDeckDetail): Deck {
     type: d.type,
     title: d.title,
     template: d.template,
+    design: designFromApi(d.design),
     slides: d.slides,
     builtSlides: d.builtSlides,
     edited: d.edited,
@@ -53,7 +57,7 @@ export function deckFromApi(d: ApiDeckSummary | ApiDeckDetail): Deck {
     shareUrl: d.share.url,
     share: { active: d.share.active, allowPdf: d.share.allowPdf },
     opens: d.opens,
-    sender: 'sender' in d ? { name: d.sender.name, email: d.sender.email } : undefined,
+    sender: 'sender' in d ? { ...d.sender } : undefined,
   };
 }
 
@@ -117,11 +121,25 @@ export function useDeckById(id: string | string[] | undefined): Deck | undefined
   return useDecks().find((d) => d.id === key);
 }
 
-export type NewDeck = { clientId: string; type: DeckType; slides: number; title?: string; photoIds?: string[]; template?: DeckTemplate };
+export type NewDeck = {
+  clientId: string;
+  type: DeckType;
+  slides: number;
+  title?: string;
+  photoIds?: string[];
+  /** A template, or 'auto' to let Claude choose from the API's templates. */
+  template?: DeckTemplate | 'auto';
+  /** The person's own words from the chat, for Claude to write the deck from. */
+  request?: string;
+};
 
-/** Builds a deck on the server (slides, titles, share link) and adds it at the top. */
-export async function createDeck(input: NewDeck): Promise<ApiDeckDetail> {
-  const detail = await api<ApiDeckDetail>('/decks', { method: 'POST', body: input });
+/**
+ * Builds a deck on the server and adds it at the top. With Claude on the server, Claude writes it
+ * (template, order, titles, captions), which takes a little longer.
+ */
+export async function createDeck(input: NewDeck): Promise<ApiNewDeck> {
+  // Claude designs the deck (palette, layouts, words), which can take up to a minute or two.
+  const detail = await api<ApiNewDeck>('/decks', { method: 'POST', body: input, timeoutMs: 120_000 });
   upsertDeck(detail, true);
   bumpClientDecks(detail.client.id, 1);
   return detail;

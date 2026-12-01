@@ -2,7 +2,7 @@ import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { router, useLocalSearchParams } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { ChevronLeft, FolderOpen, Plus } from 'lucide-react-native';
+import { ChevronLeft, FileText, FolderOpen, Plus } from 'lucide-react-native';
 import { useState } from 'react';
 import { ActivityIndicator, ScrollView, Text, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -106,6 +106,14 @@ export default function ClientDetails() {
             Google Drive · {folder}
           </Text>
         </View>
+        {client.notes?.length ? (
+          <View className="mx-4 mt-2 flex-row items-center gap-2.5 rounded-2xl bg-white/70 px-4 py-3" accessible accessibilityLabel={`Project notes Claude reads: ${client.notes.join(', ')}`}>
+            <FileText size={17} color={colors.brand} strokeWidth={1.9} />
+            <Text className="flex-1 font-jk text-[13px] text-ink-soft" numberOfLines={2}>
+              Claude reads {client.notes.join(', ')} when it writes decks
+            </Text>
+          </View>
+        ) : null}
 
         {/* Photos */}
         <View className="mx-4 mb-3 mt-6 flex-row items-center justify-between px-1">

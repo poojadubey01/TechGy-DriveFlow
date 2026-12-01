@@ -2,15 +2,30 @@
  * Native Google sign-in on iOS and Android (@react-native-google-signin/google-signin).
  * auth.ts uses it for an ID token (POST /auth/google), drive.ts for a one-time code (POST /drive/connect).
  * Needs a development build (not Expo Go) and EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID.
+ *
+ * The native module is loaded the first time Google is used, never at startup: Expo Go doesn't
+ * include it, and loading it there crashes the app on launch. In Expo Go and on web the API's
+ * development stand-ins are used instead (they need an API with DEV_MOCKS on, e.g. the one on your PC).
  */
-import { GoogleSignin, isErrorWithCode, isSuccessResponse, statusCodes, type User as GoogleUser } from '@react-native-google-signin/google-signin';
+import { isRunningInExpoGo } from 'expo';
+import type * as GoogleSignInModule from '@react-native-google-signin/google-signin';
 import { Platform } from 'react-native';
 
 import { ApiError } from '@/api/client';
 import { GOOGLE_IOS_CLIENT_ID, GOOGLE_WEB_CLIENT_ID } from '@/api/config';
 
-/** Real Google on iOS and Android once the Web client ID is set; otherwise the API's development stand-ins. */
-export const googleReady = Platform.OS !== 'web' && GOOGLE_WEB_CLIENT_ID !== '';
+/** Real Google in iOS and Android builds once the Web client ID is set; otherwise the API's development stand-ins. */
+export const googleReady = Platform.OS !== 'web' && !isRunningInExpoGo() && GOOGLE_WEB_CLIENT_ID !== '';
+
+type GoogleSignIn = typeof GoogleSignInModule;
+type GoogleUser = GoogleSignInModule.User;
+let loading: Promise<GoogleSignIn> | null = null;
+
+/** The native module, loaded on first use (only reached when googleReady). */
+function nativeGoogle(): Promise<GoogleSignIn> {
+  loading ??= import('@react-native-google-signin/google-signin');
+  return loading;
+}
 
 const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.readonly';
 
@@ -21,9 +36,10 @@ export function isCancelled(e: unknown) {
   return e instanceof ApiError && e.code === 'cancelled';
 }
 
-function toApiError(e: unknown): ApiError {
+function toApiError(e: unknown, google?: GoogleSignIn): ApiError {
   if (e instanceof ApiError) return e;
-  if (isErrorWithCode(e)) {
+  if (google?.isErrorWithCode(e)) {
+    const { statusCodes } = google;
     if (e.code === statusCodes.SIGN_IN_CANCELLED || e.code === statusCodes.IN_PROGRESS) return cancelled();
     if (e.code === statusCodes.PLAY_SERVICES_NOT_AVAILABLE) return new ApiError('Google sign-in needs Google Play services on this device.', 'play_services', 0);
   }
@@ -34,6 +50,10 @@ function toApiError(e: unknown): ApiError {
 
 /** Shows Google's account picker (every time, so another account can be chosen). */
 async function pickAccount(options: { scopes?: string[]; offlineAccess?: boolean }): Promise<GoogleUser> {
+  const google = await nativeGoogle().catch((e: unknown) => {
+    throw toApiError(e);
+  });
+  const { GoogleSignin, isSuccessResponse } = google;
   GoogleSignin.configure({
     webClientId: GOOGLE_WEB_CLIENT_ID,
     iosClientId: GOOGLE_IOS_CLIENT_ID || undefined,
@@ -50,7 +70,7 @@ async function pickAccount(options: { scopes?: string[]; offlineAccess?: boolean
     if (!isSuccessResponse(res)) throw cancelled();
     return res.data;
   } catch (e) {
-    throw toApiError(e);
+    throw toApiError(e, google);
   } finally {
     // Signing out of the app's Google session doesn't invalidate the token or code we just got.
     await GoogleSignin.signOut().catch(() => null);

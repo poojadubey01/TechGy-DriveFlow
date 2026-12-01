@@ -25,6 +25,13 @@ describe('rule-based reader (no AI key)', () => {
     expect(await ask('a moodboard with the pool and garden')).toMatchObject({ clientId: null, deckType: 'Moodboard', photoChoice: 'Exteriors' });
   });
 
+  it('lets DriveFlow choose the template when asked to', async () => {
+    expect((await ask('portfolio for highrize, interiors, you choose the template')).template).toBe('auto');
+    const best = await ask('proposal for elysium with the best look');
+    expect(best).toMatchObject({ template: 'auto', photoChoice: null });
+    expect((await ask('proposal for elysium in the split template')).template).toBe('split');
+  });
+
   it('uses the tagged client, and asks when it can’t tell', async () => {
     expect((await ask('a mood board, 15 slides', 'c-vijetha')).clientId).toBe('c-vijetha');
     const vague = await ask('make something for the villas');

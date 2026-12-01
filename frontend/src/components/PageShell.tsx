@@ -45,7 +45,7 @@ export function PageShell({ title, right, header, footer, scrollKey, onBack, chi
           keyboard, so the list shrinks instead and keeps the focused field and footer above it. */}
       <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
       {/* Content melts into the background at the top and bottom instead of being cut off. */}
-      <FadeEdges start={18} end={footer ? 18 : 28}>
+      <FadeEdges start={18} end={footer ? 18 : 28} backdrop={{ color: colors.canvas, blobs: BLOBS }}>
         <ScrollView
           key={scrollKey}
           className="flex-1"

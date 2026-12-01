@@ -33,6 +33,21 @@ npx expo run:android
 
 (For a shareable install, use EAS Build: `npx eas-cli@latest build --profile development`.)
 
+**Building on Windows** fails when paths get too long or contain a space (for example a user folder like `C:\Users\First Last`). Two things fix it:
+
+- `plugins/withShortNativePaths.js` (already in `app.json`) keeps native file paths short: it sets Expo's `expo.android.cmakeObjectPathMax` to 240, so CMake shortens long object-file paths, and builds the app module's own native code in `C:\dfcxx\app`. Without it the build stops with `ninja: error: mkdir(...)` or `Filename longer than 260 characters`.
+- If the Android SDK's path has a space, the C++ compiler runs under its short DOS name and linking fails with hundreds of `undefined symbol` errors. Point `ANDROID_HOME` at a link without spaces (once):
+
+```powershell
+New-Item -ItemType Junction -Path C:\AndroidSdk -Target "$env:LOCALAPPDATA\Android\Sdk"
+```
+
+```powershell
+$env:ANDROID_HOME = 'C:\AndroidSdk'; npx expo run:android
+```
+
+(If a build failed before, delete the `.cxx` folders under `node_modules\*\android` first. Don't build from a `subst` drive: React Native's code generation fails when the project and its libraries resolve to different drives.)
+
 **Where the app finds the API:** in development it uses the same computer that serves the app, on port 4000, so a phone, the emulator and the browser all reach the API on your PC without any setup. For a real build, set `EXPO_PUBLIC_API_URL` (for example `https://api.driveflow.techgylink.com`).
 
 **Trying it:** without Google client IDs set, "Continue with Google" signs in as the demo account from `npm run seed` (demo@driveflow.local). That account already has Drive connected, 4 clients and 5 decks. You can also create a new account: the 6-digit email code shows in the API's log and at http://localhost:4000/dev/outbox. Connecting Drive then uses the API's sample Drive.
@@ -47,6 +62,14 @@ npx expo run:android
    ```
    The Web client ID is used on both platforms (Google issues the ID token and the Drive code for it). The iOS client ID is only needed for iOS builds; `app.config.ts` turns it into the URL scheme Google returns through.
 3. Rebuild the app: `npx expo run:android` (or `run:ios`). Native Google sign-in doesn't work in Expo Go.
+
+**Expo Go still works** with the client IDs set: it never loads native Google sign-in, so "Continue with Google" and Connect Drive use the API's development stand-ins. Those exist only on an API with `DEV_MOCKS` on, such as the one on your PC. If `.env.local` points `EXPO_PUBLIC_API_URL` at the live API, start Expo with your PC's API instead (a variable set in the terminal wins over `.env.local`):
+
+```powershell
+$env:EXPO_PUBLIC_API_URL = 'http://192.168.0.176:4000'; npx.cmd expo start --port 8082
+```
+
+(Use your PC's own Wi-Fi address in place of `192.168.0.176`.)
 
 ### Builds and over-the-air updates
 
@@ -214,7 +237,7 @@ npm run doctor
   - clients and photos;
   - decks, which the server builds, plus renames, Edit deck, templates and share links;
   - client activity, notifications, settings, the brand kit and Help feedback.
-- **Google sign-in and Google Drive** use native Google sign-in (`@react-native-google-signin/google-signin`, in `src/services/google.ts`) on iOS and Android once `EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID` is set (see "Turning on real Google" below). It needs a development build (`npx expo run:android` / `run:ios`), not Expo Go.
+- **Google sign-in and Google Drive** use native Google sign-in (`@react-native-google-signin/google-signin`, in `src/services/google.ts`) on iOS and Android once `EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID` is set (see "Turning on real Google" below). It needs a development build (`npx expo run:android` / `run:ios`). The native module is only loaded when Google is used, so Expo Go still runs the app, with the development stand-ins.
 - **Without that client ID, and on web,** they use the API's development stand-ins:
   - "Continue with Google" sends a development token (`DEV_GOOGLE_EMAIL` in `src/api/config.ts`).
   - Connecting Drive sends `{ mock: true }`.

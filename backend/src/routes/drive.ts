@@ -9,11 +9,13 @@ import { type Ctx, me, parse, photoPath, requireAuth } from '../context.js';
 import type { Db } from '../db/client.js';
 import { clients, decks, driveConnections, photos } from '../db/schema.js';
 import { PHOTO_KINDS } from '../domain/catalog.js';
-import { pickPhotos } from '../domain/slides.js';
+import { notesForClaude } from '../domain/notes.js';
+import { sceneOf } from '../domain/photoLabels.js';
+import { isPhotoChoiceButton, pickPhotos } from '../domain/slides.js';
 import { AppError, badRequest, notFound } from '../lib/errors.js';
 import { DRIVE_SCOPE } from '../services/google.js';
 import { type PhotoSize, photoKey } from '../services/photoSizes.js';
-import { syncDrive, warmPhotos } from '../services/sync.js';
+import { analyzePhotos, syncDrive, warmPhotos } from '../services/sync.js';
 
 type DriveRow = typeof driveConnections.$inferSelect;
 type PhotoRow = typeof photos.$inferSelect;
@@ -38,6 +40,14 @@ export const publicPhoto = (ctx: Ctx, p: PhotoRow) => ({
   id: p.id,
   name: p.name,
   kind: p.kind as (typeof PHOTO_KINDS)[number] | null,
+  /** What the photo shows (see the photo analysis): inside / outside / other, night, subject, caption, tags. */
+  scene: sceneOf(p),
+  night: p.night ?? (p.kind ? p.kind === 'night' : null),
+  subject: p.subject,
+  caption: p.caption,
+  tags: p.tags,
+  /** 'ai' once Claude has looked at the photo, 'rules' when labelled from its file name, else null. */
+  analysis: p.analysis as 'ai' | 'rules' | null,
   width: p.width,
   height: p.height,
   url: photoPath(ctx, p.id),
@@ -189,6 +199,8 @@ export async function driveRoutes(app: FastifyInstance, ctx: Ctx) {
     const source = ctx.drive.sourceFor(conn);
     const result = await syncDrive(ctx, user.id, source, { id: conn.folderId, name: conn.folderName ?? 'Drive' }, !conn.lastSyncAt);
     await warmPhotos(ctx, user.id, source);
+    // Claude labels new or changed photos in the background; the answer doesn't wait for it.
+    void analyzePhotos({ ...ctx, log: app.log }, user.id, source);
     return { result, drive: await driveState(db, user.id) };
   });
 
@@ -234,7 +246,16 @@ export async function driveRoutes(app: FastifyInstance, ctx: Ctx) {
     const c = await ownClient(user.id, id);
     const list = await clientPhotos(db, c.id);
     const cover = coverOf(list);
-    return { id: c.id, name: c.name, meta: c.meta, removed: Boolean(c.removedAt), cover: cover ? publicPhoto(ctx, cover) : null, photos: list.map((p) => publicPhoto(ctx, p)) };
+    return {
+      id: c.id,
+      name: c.name,
+      meta: c.meta,
+      removed: Boolean(c.removedAt),
+      cover: cover ? publicPhoto(ctx, cover) : null,
+      photos: list.map((p) => publicPhoto(ctx, p)),
+      // The README / notes files Claude reads for this client (names only).
+      notes: c.notes.map((n) => ({ name: n.name, chars: n.text.length })),
+    };
   });
 
   app.patch('/clients/:id', async (req) => {
@@ -255,9 +276,22 @@ export async function driveRoutes(app: FastifyInstance, ctx: Ctx) {
     const { user } = me(req);
     const { id } = parse(z.object({ id: z.uuid() }), req.params);
     const body = parse(z.object({ choice: z.string().trim().min(1).max(200) }), req.body);
-    await ownClient(user.id, id);
-    const picked = pickPhotos(await clientPhotos(db, id), body.choice);
-    return { photos: picked.photos.map((p) => publicPhoto(ctx, p)), note: picked.note ?? null };
+    const client = await ownClient(user.id, id);
+    const list = await clientPhotos(db, id);
+    // A typed request ("the pool and the garden") is read by Claude against what each photo shows.
+    if (ctx.photoAi.enabled && !isPhotoChoiceButton(body.choice) && list.length) {
+      const ai = await ctx.photoAi.pick({
+        request: body.choice,
+        photos: list.map((p) => ({ id: p.id, scene: sceneOf(p), night: p.night, subject: p.subject, caption: p.caption, tags: p.tags })),
+        notes: notesForClaude(client.notes, 4_000),
+      });
+      if (ai?.photoIds.length) {
+        const byId = new Map(list.map((p) => [p.id, p]));
+        return { photos: ai.photoIds.map((pid) => publicPhoto(ctx, byId.get(pid)!)), note: ai.note, source: 'ai' as const };
+      }
+    }
+    const picked = pickPhotos(list, body.choice);
+    return { photos: picked.photos.map((p) => publicPhoto(ctx, p)), note: picked.note ?? null, source: 'rules' as const };
   });
 
   /* -------------------------------------------------------------- photos */
@@ -276,10 +310,20 @@ export async function driveRoutes(app: FastifyInstance, ctx: Ctx) {
     const { user } = me(req);
     const { id } = parse(z.object({ id: z.uuid() }), req.params);
     const body = parse(z.object({ kind: z.enum(PHOTO_KINDS).nullable() }), req.body);
-    await ownPhoto(user.id, id);
+    const prev = await ownPhoto(user.id, id);
+    // A kind set by hand also sets inside / outside and night, which photo picking goes by.
+    const labels =
+      body.kind === 'interior'
+        ? { scene: 'interior', night: false }
+        : body.kind === 'exterior'
+          ? { scene: 'exterior', night: false }
+          : body.kind === 'night'
+            ? { scene: prev.scene === 'interior' ? 'interior' : 'exterior', night: true }
+            : // Back to automatic: the next photo analysis labels it again.
+              { scene: null, night: null, analysis: null };
     const [p] = await db
       .update(photos)
-      .set({ kind: body.kind, kindManual: body.kind !== null })
+      .set({ kind: body.kind, kindManual: body.kind !== null, ...labels })
       .where(eq(photos.id, id))
       .returning();
     return publicPhoto(ctx, p!);

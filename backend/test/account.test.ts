@@ -32,6 +32,25 @@ describe('profile, settings and brand kit', () => {
     expect((await call(t.app, 'GET', '/me/brand', { token })).body.displayName).toBe('Aisha K.');
   });
 
+  it('saves the phone and website shown on every deck’s Thank you page', async () => {
+    const { token, email } = await newUser(t, { name: 'Aisha Khan', company: 'TechGy Link' });
+    const res = await call(t.app, 'PATCH', '/me', { token, body: { phone: ' +91 98765 43210 ', website: 'https://www.techgylink.com/' } });
+    expect(res.status).toBe(200);
+    expect(res.body.user).toMatchObject({ phone: '+91 98765 43210', website: 'www.techgylink.com' });
+    expect((await call(t.app, 'PATCH', '/me', { token, body: { phone: 'call me' } })).status).toBe(400);
+    expect((await call(t.app, 'PATCH', '/me', { token, body: { website: 'not a site' } })).status).toBe(400);
+    // Decks (and their share links) carry them as the sender's contact details.
+    const { byName } = await withDrive(t, token);
+    const deck = (await call(t.app, 'POST', '/decks', { token, body: { clientId: byName('Highrize Villas').id, type: 'Proposal', slides: 6 } })).body;
+    expect(deck.sender).toEqual({ name: 'Aisha Khan', email, company: 'TechGy Link', phone: '+91 98765 43210', website: 'www.techgylink.com' });
+    expect(deck.slideList.at(-1)).toMatchObject({ layout: 'closing', title: 'Thank you' });
+    expect((await call(t.app, 'GET', `/public/decks/${deck.share.id}`)).body.sender).toMatchObject({ phone: '+91 98765 43210', website: 'www.techgylink.com' });
+    // Empty clears them.
+    const cleared = await call(t.app, 'PATCH', '/me', { token, body: { phone: '', website: '' } });
+    expect(cleared.body.user.phone).toBeUndefined();
+    expect(cleared.body.user.website).toBeUndefined();
+  });
+
   it('saves settings and rejects values the app doesn’t offer', async () => {
     const { token } = await newUser(t);
     const ok = await call(t.app, 'PATCH', '/me/settings', { token, body: { defaultSlides: 8, notifyViews: false } });

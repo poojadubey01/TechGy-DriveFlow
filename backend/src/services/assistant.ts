@@ -16,7 +16,8 @@ export type Understanding = {
   slides: number | null;
   /** One of PHOTO_CHOICES, or the person's own words ("pool and garden"). */
   photoChoice: string | null;
-  template: (typeof TEMPLATE_IDS)[number] | null;
+  /** A template id, or 'auto' when the agent asks DriveFlow to choose. */
+  template: (typeof TEMPLATE_IDS)[number] | 'auto' | null;
   /** A short, friendly answer to show in the chat. */
   reply: string;
 };
@@ -73,10 +74,13 @@ export class RulesAssistant implements Assistant {
     const deckType = DECK_TYPES.find((d) => new RegExp(`\\b${d.toLowerCase()}s?\\b`).test(t)) ?? (/\bmood ?board\b/.test(t) ? 'Moodboard' : null);
     const n = /\b(\d{1,2})\s*(?:-|\s)?(?:slides?|pages?)\b/.exec(t) ?? /\b(?:slides?|pages?)\s*[:=]?\s*(\d{1,2})\b/.exec(t);
     const slides = n ? Number(n[1]) : null;
-    const template = TEMPLATES.find((tp) => new RegExp(`\\b${tp.id}\\b`).test(t))?.id ?? null;
+    const named = TEMPLATES.find((tp) => new RegExp(`\\b${tp.id}\\b`).test(t))?.id ?? null;
+    // "you choose the template", "any template", "pick the best look": DriveFlow chooses.
+    const auto = /\b(you|ai)\s+(choose|pick|decide)\b|\b(any|best)\s+(template|design|layout|look)\b/.test(t);
+    const template = named ?? (auto ? 'auto' : null);
 
     let photoChoice: string | null = null;
-    if (/\b(best|everything|all (?:the )?photos)\b/.test(t)) photoChoice = 'Best of everything';
+    if (/\b(best(?!\s+(?:template|design|layout|look))|everything|all (?:the )?photos)\b/.test(t)) photoChoice = 'Best of everything';
     else {
       const kind = kindFromText(text)?.kind;
       photoChoice = kind === 'exterior' ? 'Exteriors' : kind === 'interior' ? 'Interiors' : kind === 'night' ? 'Night renders' : null;
@@ -96,7 +100,7 @@ const UnderstoodSchema = z.object({
   deckType: z.enum(DECK_TYPES).nullable(),
   slides: z.number().int().nullable(),
   photoChoice: z.string().nullable(),
-  template: z.enum(TEMPLATE_IDS as [string, ...string[]]).nullable(),
+  template: z.enum([...TEMPLATE_IDS, 'auto']).nullable(),
   reply: z.string(),
 });
 
@@ -106,7 +110,7 @@ const SYSTEM = `You read requests that real-estate agents type into DriveFlow, a
 - deckType: "Portfolio", "Proposal" or "Moodboard".
 - slides: the number of slides, if one is given.
 - photoChoice: "Best of everything", "Exteriors", "Interiors" or "Night renders" when the request matches one of those; otherwise the agent's own short words about which photos to use (for example "pool and garden"); otherwise null.
-- template: "classic", "editorial", "split" or "bold".
+- template: "classic", "editorial", "split" or "bold" when the request names one; "auto" when the agent asks you to choose the template or the look.
 - reply: one or two short, warm sentences to the agent in plain words, saying what you'll make. If you can't tell which client it's for, ask. Never mention ids or field names.`;
 
 /** Asks Claude to read the request (structured JSON output). Falls back to the rules on any problem. */

@@ -40,9 +40,11 @@ export function DeckCard({ deck, width, onMore }: { deck: Deck; width: number; o
         {cover ? (
           <SlideView
             template={template}
+            design={deck.design}
             source={cover.source}
             title={cover.title}
             eyebrow={client.name}
+            kicker={deck.type}
             index={0}
             brand={brand.on ? { name: brand.name, accent: brand.accent } : null}
             width={inner}

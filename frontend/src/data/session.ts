@@ -7,6 +7,9 @@ export type User = {
   name: string;
   email: string;
   company?: string;
+  /** Shown on the Thank you page of every deck. */
+  phone?: string;
+  website?: string;
   /** How the account was created; Google accounts may have no DriveFlow password. */
   provider?: 'email' | 'google';
   hasPassword?: boolean;
@@ -34,7 +37,7 @@ const store = createStore<Session>({ user: null, drive: DISCONNECTED, status: 'r
 export const getSession = store.get;
 
 export function userFromApi(u: ApiUser): User {
-  return { id: u.id, name: u.name, email: u.email, company: u.company, provider: u.provider, hasPassword: u.hasPassword };
+  return { id: u.id, name: u.name, email: u.email, company: u.company, phone: u.phone, website: u.website, provider: u.provider, hasPassword: u.hasPassword };
 }
 
 export function driveFromApi(d: ApiDrive): DriveState {
