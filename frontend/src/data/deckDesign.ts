@@ -74,6 +74,15 @@ const PALETTE_NAMES: Record<PaletteId, string> = {
 };
 const TYPEFACE_NAMES: Record<TypefaceId, string> = { modern: 'Modern sans', classic: 'Classic serif', luxe: 'Luxe serif' };
 
+/** The palettes to choose from in Edit deck, in order ('brand' has no accent of its own: it takes the brand colour). */
+export const PALETTE_CHOICES = (Object.keys(PALETTES) as PaletteId[]).map((id) => ({ id, name: PALETTE_NAMES[id], bg: PALETTES[id].bg, accent: PALETTES[id].accent }));
+
+/** The title typefaces to choose from in Edit deck. */
+export const TYPEFACE_CHOICES = (Object.keys(TYPEFACES) as TypefaceId[]).map((id) => ({ id, name: TYPEFACE_NAMES[id], font: TYPEFACES[id].font, scale: TYPEFACES[id].scale }));
+
+/** The brand look, which a deck without a design is drawn with. */
+export const BRAND_DESIGN: DeckDesign = { palette: 'brand', type: 'modern' };
+
 /** "Midnight & Gold · Luxe serif", or null for the brand look. */
 export function designName(d: DeckDesign | null | undefined): string | null {
   return d ? `${PALETTE_NAMES[d.palette]} · ${TYPEFACE_NAMES[d.type]}` : null;

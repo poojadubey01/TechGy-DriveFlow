@@ -4,13 +4,15 @@ import { z } from 'zod';
 
 import { type Ctx, me, parse, photoPath, requireAuth } from '../context.js';
 import type { Db } from '../db/client.js';
-import { clients, decks, deckVisits, photos, type SlideRow, type users } from '../db/schema.js';
+import { brandKits, clients, decks, deckVisits, driveConnections, photos, type SlideRow, type users } from '../db/schema.js';
 import {
   DECK_TITLE_MAX,
   DECK_TYPES,
   FACT_LABEL_MAX,
   FACT_VALUE_MAX,
   NOTES_MAX,
+  PALETTE_IDS,
+  type PaletteId,
   SLIDE_BODY_MAX,
   SLIDE_CAPTION_MAX,
   SLIDE_FACTS_MAX,
@@ -21,15 +23,19 @@ import {
   SLIDES_MIN,
   TEMPLATE_IDS,
   type TemplateId,
+  TYPEFACE_IDS,
+  type TypefaceId,
 } from '../domain/catalog.js';
 import { notesForClaude } from '../domain/notes.js';
 import { sceneOf } from '../domain/photoLabels.js';
 import { buildSlides, coverTitle, uniqueTitle } from '../domain/slides.js';
 import { newShareId } from '../lib/crypto.js';
 import { badRequest, notFound } from '../lib/errors.js';
-import { getSettings, senderOf } from '../services/account.js';
+import { brandFallback, getSettings, senderOf } from '../services/account.js';
+import { deckPptx } from '../services/deckPptx.js';
 import type { WrittenDeck } from '../services/deckWriter.js';
 import { notify } from '../services/notify.js';
+import { DEFAULT_PHOTO_SIZE, photoKey } from '../services/photoSizes.js';
 import { clientPhotos } from './drive.js';
 
 type DeckRow = typeof decks.$inferSelect;
@@ -233,18 +239,66 @@ export async function deckRoutes(app: FastifyInstance, ctx: Ctx) {
     return deckDetail(ctx, deck, client, user);
   });
 
-  /** Renames the deck (the cover follows) and/or changes its template. */
+  /** Renames the deck (the cover follows), changes its template and/or its design (palette and title typeface; null = the brand look). */
   app.patch('/decks/:id', async (req) => {
     const { user } = me(req);
     const id = idParam(req.params);
-    const body = parse(z.object({ title: z.string().trim().min(1, 'Give the deck a name.').max(DECK_TITLE_MAX).optional(), template: z.enum(TEMPLATE_IDS).optional() }), req.body);
+    const body = parse(
+      z.object({
+        title: z.string().trim().min(1, 'Give the deck a name.').max(DECK_TITLE_MAX).optional(),
+        template: z.enum(TEMPLATE_IDS).optional(),
+        design: z.object({ palette: z.enum(PALETTE_IDS), type: z.enum(TYPEFACE_IDS) }).nullable().optional(),
+      }),
+      req.body,
+    );
     const { client } = await ownDeck(user.id, id);
+    const design = body.design === undefined ? {} : { design: body.design ? { palette: body.design.palette as PaletteId, type: body.design.type as TypefaceId } : null };
     const [deck] = await db
       .update(decks)
-      .set({ ...body, updatedAt: new Date() })
+      .set({ ...(body.title ? { title: body.title } : {}), ...(body.template ? { template: body.template } : {}), ...design, updatedAt: new Date() })
       .where(eq(decks.id, id))
       .returning();
     return deckDetail(ctx, deck!, client, user);
+  });
+
+  /**
+   * The deck as a PowerPoint file (.pptx) to edit in PowerPoint, Keynote or Google Slides: every
+   * title, caption, paragraph and fact is a text box and every photo a picture, in the deck's
+   * template, palette and typeface, ending with the Thank you page.
+   */
+  app.get('/decks/:id/pptx', { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async (req, reply) => {
+    const { user } = me(req);
+    const { deck, client } = await ownDeck(user.id, idParam(req.params));
+    const slides = withCoverTitle(deck);
+    const ids = [...new Set(slidePhotoIds(slides))];
+    const rows = ids.length ? await db.select().from(photos).where(and(eq(photos.userId, user.id), inArray(photos.id, ids))) : [];
+    const live = new Map(rows.filter((r) => !r.removedAt).map((r) => [r.id, r]));
+    const [conn] = await db.select().from(driveConnections).where(eq(driveConnections.userId, user.id));
+    const source = conn ? ctx.drive.sourceFor(conn) : null;
+    const [brand] = await db.select().from(brandKits).where(eq(brandKits.userId, user.id));
+    const file = await deckPptx({
+      title: deck.title,
+      kind: deck.type,
+      clientName: client.name,
+      template: deck.template as TemplateId,
+      design: deck.design ?? null,
+      slides,
+      sender: senderOf(user),
+      brand: brand?.on ? { name: brand.name.trim() || brandFallback(user), accent: brand.accent } : null,
+      photoFile: async (photoId) => {
+        const p = live.get(photoId);
+        if (!p || !source) return null;
+        return ctx.photoSizes.file(photoKey(p), DEFAULT_PHOTO_SIZE, async () => (await source.download(p.driveFileId)).stream);
+      },
+    });
+    const name = `${client.name} - ${deck.title}.pptx`.replace(/[\\/:*?"<>|]+/g, '');
+    // Plain-ASCII fallback name for old clients; filename* carries the real one.
+    const ascii = name.replace(/[^\x20-\x7e]/g, '_');
+    return reply
+      .header('Content-Type', 'application/vnd.openxmlformats-officedocument.presentationml.presentation')
+      .header('Content-Disposition', `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(name)}`)
+      .header('Cache-Control', 'no-store')
+      .send(file);
   });
 
   /** Saves Edit deck: the full slide list in order (reordered, renamed or removed slides). */

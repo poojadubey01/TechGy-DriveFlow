@@ -161,15 +161,16 @@ Photo URLs in responses are paths like `/photos/<id>/image`. The app adds the AP
 | `GET /decks?clientId=` | Your decks, newest first |
 | `POST /decks` | `{ clientId, type, slides?, title?, photoIds?, template? (id or `"auto"`), request? }` → the deck, plus `writer` (`ai` / `rules`) and `note` |
 | `GET /decks/:id` | Deck with `slideList` and `sender` |
-| `PATCH /decks/:id` | `{ title?, template? }` |
+| `PATCH /decks/:id` | `{ title?, template?, design? }`; `design` = `{ palette, type }` (`null` = the brand look) |
 | `PUT /decks/:id/slides` | `{ slides: [{ photoId, title, caption?, layout?, photo2Id?, body?, facts? }] }` (Edit deck) |
+| `GET /decks/:id/pptx` | The deck as an editable PowerPoint file (.pptx): real text boxes in the deck's fonts and colours, photos cropped to their frames; opens in PowerPoint, Keynote and Google Slides |
 | `POST /decks/:id/reset` | Back to the slides as built |
 | `DELETE /decks/:id` | Deletes the deck |
 | `GET`, `PATCH /decks/:id/share` | `{ active, allowPdf }` |
 | `POST /decks/:id/share/new-link` | New share code; the old one stops working |
 | `GET /decks/:id/activity` | `{ opens, totalSeconds, downloads, perSlide, visits }` |
 | **Chat** | |
-| `POST /assistant/understand` | `{ text, clientId? }` → `{ source, clientId, deckType, slides, photoChoice, template, reply }` |
+| `POST /assistant/understand` | `{ text, clientId?, clientIds? }` → `{ source, clientId, clientIds, deckType, slides, photoChoice, photoChoices, template, reply }`; several clients and/or photo sets = one deck each (`clientId` / `photoChoice` stay the first, for older apps) |
 | **Client view** (public) | |
 | `GET /public/decks/:shareId` | Deck for the share link (title, sender, brand, slides) |
 | `GET /public/decks/:shareId/photos/:photoId` | A photo on that deck |

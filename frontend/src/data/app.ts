@@ -160,6 +160,13 @@ export async function renameDeck(id: string, title: string): Promise<ApiDeckDeta
   }
 }
 
+/** Saves Edit deck's deck-wide changes: its name (the cover follows), template and design (null = the brand look). */
+export async function updateDeck(id: string, patch: { title?: string; template?: DeckTemplate; design?: DeckDesign | null }): Promise<ApiDeckDetail> {
+  const detail = await api<ApiDeckDetail>(`/decks/${id}`, { method: 'PATCH', body: patch });
+  upsertDeck(detail);
+  return detail;
+}
+
 export async function deleteDeck(id: string): Promise<void> {
   const before = decks.get().list;
   const deck = getDeck(id);

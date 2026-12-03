@@ -42,6 +42,16 @@ describe('rule-based reader (no AI key)', () => {
   it('ignores slide counts out of range', async () => {
     expect((await ask('proposal for highrize, 99 slides')).slides).toBeNull();
   });
+
+  it('reads a request for several decks at once: clients and photo sets', async () => {
+    const r = await ask('Interiors and exteriors portfolios for Highrize Villas and Reliance Elysium');
+    expect(r).toMatchObject({ clientIds: ['c-highrize', 'c-elysium'], clientId: 'c-highrize', photoChoices: ['Interiors', 'Exteriors'], photoChoice: 'Interiors', deckType: 'Portfolio' });
+    expect(r.reply).toBe('Got it: 4 portfolios for Highrize Villas and Reliance Elysium.');
+    // One deck named with two kinds stays one photo set.
+    expect((await ask('a portfolio for highrize with interiors and exteriors')).photoChoices).toEqual(['Interiors']);
+    // Several tagged clients, none named in the text.
+    expect((await rules.understand({ text: 'night portfolios', clients: CLIENTS, taggedClientIds: ['c-vijetha', 'c-otherside'] })).clientIds).toEqual(['c-vijetha', 'c-otherside']);
+  });
 });
 
 /** A stand-in for the Anthropic client that returns (or throws) what a test needs. */
@@ -65,18 +75,28 @@ describe('Claude reader', () => {
   it('sends a structured-output request on the current model and keeps only valid answers', async () => {
     const { client, calls } = fakeClaude({
       stop_reason: 'end_turn',
-      parsed_output: { clientId: 'c-elysium', deckType: 'Proposal', slides: 3, photoChoice: 'interiors', template: 'split', reply: 'I’ll make a Reliance Elysium proposal.' },
+      parsed_output: { clientIds: ['c-elysium', 'c-elysium'], deckType: 'Proposal', slides: 3, photoChoices: ['interiors', 'Night renders', 'INTERIORS'], template: 'split', reply: 'I’ll make two Reliance Elysium proposals.' },
     });
     const ai = new ClaudeAssistant(client, rules);
     const r = await ai.understand({ text: 'proposal for reliance, interiors, 3 slides, split', clients: CLIENTS });
-    expect(r).toEqual({ source: 'ai', clientId: 'c-elysium', deckType: 'Proposal', slides: null, photoChoice: 'Interiors', template: 'split', reply: 'I’ll make a Reliance Elysium proposal.' });
+    expect(r).toEqual({
+      source: 'ai',
+      clientId: 'c-elysium',
+      clientIds: ['c-elysium'],
+      deckType: 'Proposal',
+      slides: null,
+      photoChoice: 'Interiors',
+      photoChoices: ['Interiors', 'Night renders'],
+      template: 'split',
+      reply: 'I’ll make two Reliance Elysium proposals.',
+    });
     expect(calls[0]).toMatchObject({ model: 'claude-opus-5-5', fallbacks: 'default', betas: ['server-side-fallback-2026-07-01'] });
     expect((calls[0]!.output_config as { effort: string }).effort).toBe('low');
   });
 
   it('never accepts a client id that isn’t one of the account’s clients', async () => {
-    const { client } = fakeClaude({ stop_reason: 'end_turn', parsed_output: { clientId: 'made-up', deckType: null, slides: 12, photoChoice: null, template: null, reply: 'Sure.' } });
-    expect((await new ClaudeAssistant(client, rules).understand({ text: 'x', clients: CLIENTS })).clientId).toBeNull();
+    const { client } = fakeClaude({ stop_reason: 'end_turn', parsed_output: { clientIds: ['made-up', 'c-vijetha'], deckType: null, slides: 12, photoChoices: [], template: null, reply: 'Sure.' } });
+    expect(await new ClaudeAssistant(client, rules).understand({ text: 'x', clients: CLIENTS })).toMatchObject({ clientId: 'c-vijetha', clientIds: ['c-vijetha'] });
   });
 
   it('falls back to the rules when the call fails or the model declines', async () => {
@@ -102,6 +122,8 @@ describe('POST /assistant/understand', () => {
     expect(res.body).toMatchObject({ source: 'rules', clientId: byName('Vijetha Vaibhogam').id, deckType: 'Portfolio', slides: 8, photoChoice: 'Best of everything' });
     const tagged = await call(t.app, 'POST', '/assistant/understand', { token, body: { text: 'a proposal', clientId: byName('Other Side Villas').id } });
     expect(tagged.body.clientId).toBe(byName('Other Side Villas').id);
+    const two = await call(t.app, 'POST', '/assistant/understand', { token, body: { text: 'night proposals', clientIds: [byName('Highrize Villas').id, byName('Reliance Elysium').id] } });
+    expect(two.body).toMatchObject({ clientIds: [byName('Highrize Villas').id, byName('Reliance Elysium').id], photoChoices: ['Night renders'] });
     expect((await call(t.app, 'POST', '/assistant/understand', { body: { text: 'hi' } })).status).toBe(401);
     expect((await call(t.app, 'POST', '/assistant/understand', { token, body: { text: '' } })).status).toBe(400);
   });
