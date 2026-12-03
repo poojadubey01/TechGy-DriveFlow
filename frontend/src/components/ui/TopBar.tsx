@@ -23,7 +23,9 @@ type Props = {
 export function TopBar({ title, subtitle, caption, tag, right, onBack, glass }: Props) {
   const back = onBack ?? (() => (router.canGoBack() ? router.back() : router.replace('/home')));
   return (
-    <View className="h-11 flex-row items-center justify-between">
+    // At least the 44 px of its buttons, and taller when a title plus caption needs it: a fixed height
+    // let the caption spill below, where the list's fade (FadeEdges) painted over it.
+    <View className="min-h-11 flex-row items-center justify-between">
       <IconButton icon={ChevronLeft} label="Back" onPress={back} glass={glass} />
       <View className="flex-1 items-center px-2">
         {title && (

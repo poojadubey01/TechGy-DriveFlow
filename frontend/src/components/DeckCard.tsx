@@ -53,7 +53,8 @@ export function DeckCard({ deck, width, onMore }: { deck: Deck; width: number; o
           />
         ) : null}
         <View style={{ paddingHorizontal: 6, paddingTop: 10, paddingBottom: 4 }}>
-          <Text className="font-jk-semibold text-[15px] text-ink" numberOfLines={2} style={{ minHeight: narrow ? 40 : undefined, lineHeight: 20 }}>
+          {/* Always two lines tall, so a one-line title doesn't make its card shorter than its neighbours. */}
+          <Text className="font-jk-semibold text-[15px] text-ink" numberOfLines={2} style={{ minHeight: 40, lineHeight: 20 }}>
             {deck.title}
           </Text>
           <Text className="mt-0.5 font-jk text-[12px] text-muted" numberOfLines={1}>
