@@ -10,7 +10,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AiBubble, MeBubble, Mention, TypingBubble } from '@/components/chat/Bubbles';
 import { Chip } from '@/components/chat/Chip';
 import { Composer } from '@/components/chat/Composer';
-import { MentionSheet } from '@/components/chat/MentionSheet';
+import { MENTION_ROW_H, MentionSheet } from '@/components/chat/MentionSheet';
 import { GlowBackground } from '@/components/glow/GlowBackground';
 import type { GlowBlob } from '@/components/glow/types';
 import { IconButton } from '@/components/ui/Button';
@@ -202,27 +202,39 @@ export default function Chat() {
     return m ? (m[1] ?? '').trim().toLowerCase() : null;
   }, [draft, stage]);
 
+  // Tagged clients stay in the list (ticked), so the sheet is a multi-pick: tap to tick or untick.
   const matches = useMemo(
-    () =>
-      mentionQuery === null
-        ? []
-        : clients.filter((c) => !tagged.some((t) => t.id === c.id) && (c.name.toLowerCase().split(' ').some((w) => w.startsWith(mentionQuery)) || c.name.toLowerCase().startsWith(mentionQuery))),
-    [mentionQuery, clients, tagged],
+    () => (mentionQuery === null ? [] : clients.filter((c) => c.name.toLowerCase().split(' ').some((w) => w.startsWith(mentionQuery)) || c.name.toLowerCase().startsWith(mentionQuery))),
+    [mentionQuery, clients],
   );
 
-  const pick = (c: Client) => {
-    if (tagged.length >= MAX_TAGS) {
+  /** Ticks or unticks a client. The sheet stays open, with the full list back, so several can be picked in a row. */
+  const toggleTag = (c: Client) => {
+    const on = tagged.some((t) => t.id === c.id);
+    if (!on && tagged.length >= MAX_TAGS) {
       haptic.warn();
       return;
     }
-    setTagged((list) => (list.some((t) => t.id === c.id) ? list : [...list, c]));
+    setTagged((list) => (on ? list.filter((t) => t.id !== c.id) : [...list, c]));
+    setDraft((d) => d.replace(MENTION_RE, (m) => (/^\s/.test(m) ? ' @' : '@')));
+  };
+
+  /** Closes the @ sheet: drops the "@…" from the message and keeps the ticked clients. */
+  const doneTagging = () => {
     const rest = draft.replace(MENTION_RE, '').trimEnd();
-    setDraft(rest.length > 0 ? `${rest} ` : `Make a ${deck.toLowerCase()} for `);
+    setDraft(rest.length > 0 ? `${rest} ` : tagged.length ? `Make a ${deck.toLowerCase()} for ` : '');
+  };
+
+  /** The composer's @ button: opens the client list, or closes it if it's open. */
+  const tagButton = () => {
+    if (mentionQuery !== null) return doneTagging();
+    setDraft((d) => (d.length === 0 || /\s$/.test(d) ? `${d}@` : `${d} @`));
   };
 
   const send = () => {
     if (typing) return;
-    const text = draft.trim();
+    // An open "@…" is the client list's filter, not part of the message.
+    const text = (mentionQuery !== null ? draft.replace(MENTION_RE, '') : draft).trim();
     // While a question is open, a typed message answers it.
     if (stage === 'slides') {
       if (!text) return;
@@ -551,7 +563,7 @@ export default function Chat() {
               case 'greet':
                 return (
                   <AiBubble key={m.id}>
-                    Hi {firstName(user) || 'there'}. Who are we creating for today? Tell me what you need, or type <Text className="font-jk-semibold text-brand-deep">@</Text> to tag one or more clients.
+                    Hi {firstName(user) || 'there'}. Who are we creating for today? Tell me what you need, or tap <Text className="font-jk-semibold text-brand-deep">@</Text> to tick one or more clients. Each one gets its own deck.
                   </AiBubble>
                 );
               case 'badSlides':
@@ -565,7 +577,7 @@ export default function Chat() {
               case 'needTag':
                 return (
                   <AiBubble key={m.id}>
-                    Tag a client with <Text className="font-jk-semibold text-brand-deep">@</Text> first, so I know which Drive folder to use. You can tag more than one.
+                    Tap <Text className="font-jk-semibold text-brand-deep">@</Text> and tick one or more clients first, so I know which Drive folders to use.
                   </AiBubble>
                 );
               case 'askPhotos': {
@@ -608,7 +620,7 @@ export default function Chat() {
                     <Text className="ml-11 font-jk text-[13px] text-muted">Pick one or more (each makes its own deck), or describe what you want below</Text>
                     <View className="ml-11 flex-row flex-wrap gap-2">
                       {photoChoices.map((c) => (
-                        <Chip key={c} label={c} selected={photoPicks.includes(c)} disabled={!active} onPress={() => togglePick(c)} />
+                        <Chip key={c} label={c} multi selected={photoPicks.includes(c)} disabled={!active} onPress={() => togglePick(c)} />
                       ))}
                       {one ? <Chip label="Choose photos…" selected={photoPicks.some(isHandPicked)} disabled={!active} onPress={() => openPicker(one.id)} /> : null}
                     </View>
@@ -936,7 +948,16 @@ export default function Chat() {
 
         {/* The keyboard covers the home indicator, so its safe-area gap is only needed while it's down. */}
         <View className="gap-2.5 px-4" style={{ paddingBottom: (keyboardShown ? 0 : insets.bottom) + 14 }}>
-          {mentionQuery !== null && <MentionSheet matches={matches} onPick={pick} taggedIds={tagged.map((c) => c.id)} />}
+          {mentionQuery !== null && (
+            <MentionSheet
+              matches={matches}
+              taggedIds={tagged.map((c) => c.id)}
+              onToggle={toggleTag}
+              onDone={doneTagging}
+              max={MAX_TAGS}
+              maxListHeight={MENTION_ROW_H * (keyboardShown ? 3.5 : 5.5)}
+            />
+          )}
 
           {(question > 0 || stage === 'review') && (
             <View
@@ -971,17 +992,19 @@ export default function Chat() {
             placeholder={
               stage === 'compose'
                 ? tagged.length
-                  ? 'Add another client with @, or send'
+                  ? 'Tap @ to add more clients, or send'
                   : undefined
                 : stage === 'photos'
                   ? 'Or describe them, e.g. pool and garden'
                   : stage === 'slides'
                     ? `Or type a number (${SLIDES_MIN}–${SLIDES_MAX})`
                     : stage === 'done'
-                      ? 'Start another: type @ to tag clients'
+                      ? 'Start another: tap @ to tag clients'
                       : 'Pick an answer above'
             }
             keyboardType={stage === 'slides' ? 'number-pad' : 'default'}
+            onTag={stage === 'compose' || stage === 'done' ? tagButton : undefined}
+            tagOpen={mentionQuery !== null}
             autoFocus={params.focus === '1'}
             onFocusChange={setFocused}
           />
