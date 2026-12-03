@@ -79,8 +79,13 @@ export function FadeEdges({ start = 20, end = 24, startInset = 0, endInset = 0, 
     );
   };
 
+  // Horizontal rows (filter pills) run to the screen edges, so the screen edge already ends them
+  // cleanly. They also sit inside scrolling pages, where a band measured once stops lining up with
+  // the glow as soon as the page scrolls, and shows as a lighter patch. So they get no band.
+  if (horizontal) return <View style={style}>{children}</View>;
+
   return (
-    <View ref={ref} onLayout={() => requestAnimationFrame(measure)} collapsable={false} style={[horizontal ? null : { flex: 1 }, style]}>
+    <View ref={ref} onLayout={() => requestAnimationFrame(measure)} collapsable={false} style={[{ flex: 1 }, style]}>
       {children}
       {band('start')}
       {band('end')}

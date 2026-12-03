@@ -10,6 +10,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AiBubble, MeBubble, Mention, TypingBubble } from '@/components/chat/Bubbles';
 import { Chip } from '@/components/chat/Chip';
 import { Composer } from '@/components/chat/Composer';
+import { AddPhotosSheet } from '@/components/chat/AddPhotosSheet';
 import { MENTION_ROW_H, MentionSheet } from '@/components/chat/MentionSheet';
 import { GlowBackground } from '@/components/glow/GlowBackground';
 import type { GlowBlob } from '@/components/glow/types';
@@ -432,6 +433,17 @@ export default function Chat() {
     haptic.select();
     updateJob(j.key, (x) => ({ ...x, removed: x.removed.filter((r) => r !== a) }));
   };
+  // The client's photos that aren't in this deck at all (removed ones come back from their own row).
+  const notInDeck = (j: Job) => {
+    const inDeck = new Set(j.pool.map((a) => a.id));
+    return (findClient(j.client.id) ?? j.client).gallery.filter((a) => !inDeck.has(a.id));
+  };
+  const [addingTo, setAddingTo] = useState<string | null>(null);
+  const addingJob = stage === 'review' ? jobs.find((j) => j.key === addingTo) : undefined;
+  const addPhotos = (key: string, photos: Asset[]) => {
+    haptic.tap();
+    updateJob(key, (x) => ({ ...x, pool: [...x.pool, ...photos] }));
+  };
 
   const build = async () => {
     if (building || stage !== 'review' || typing || !subjects.length || !slidePick || !templatePick || !buildable.length) return;
@@ -752,7 +764,13 @@ export default function Chat() {
                           Here {firstKept.length === 1 ? 'is the' : 'are the'} <Text className="font-jk-semibold text-brand-deep">{plural(firstKept.length, 'photo')}</Text> I’ll use for your {m.slides} slides.
                         </>
                       )}
-                      {active ? (many ? ' Tap × on any photo you don’t like, or Skip a deck you don’t need.' : ' Tap × on any you don’t like.') : ''}
+                      {active
+                        ? many
+                          ? ' Tap × on any photo you don’t like, + to add more, or Skip a deck you don’t need.'
+                          : first && notInDeck(first).length
+                            ? ' Tap × on any you don’t like, or + to add more.'
+                            : ' Tap × on any you don’t like.'
+                        : ''}
                       {m.note ? ` ${m.note}` : ''}
                     </AiBubble>
                     {jobs.map((j) => {
@@ -810,6 +828,36 @@ export default function Chat() {
                                 ) : null}
                               </View>
                             ))}
+                            {active && notInDeck(j).length > 0 ? (
+                              // Hidden once every photo of the client is in the deck.
+                              <Pressable
+                                onPress={() => {
+                                  haptic.select();
+                                  setAddingTo(j.key);
+                                }}
+                                accessibilityRole="button"
+                                accessibilityLabel={`Add photos${many ? ` to ${j.client.name} ${j.choice}` : ''}, ${notInDeck(j).length} more available`}
+                              >
+                                <View
+                                  style={{
+                                    width: tile,
+                                    height: tile,
+                                    borderRadius: 14,
+                                    borderWidth: 1.5,
+                                    borderStyle: 'dashed',
+                                    borderColor: 'rgba(47,69,255,0.4)',
+                                    backgroundColor: colors.sky,
+                                    alignItems: 'center',
+                                    justifyContent: 'center',
+                                    gap: 2,
+                                  }}
+                                >
+                                  <Plus size={22} color={colors.brand} strokeWidth={2.4} />
+                                  <Text className="mt-0.5 font-jk-semibold text-[13px] text-brand-deep">Add</Text>
+                                  <Text className="font-jk text-[11px] text-muted">{notInDeck(j).length} more</Text>
+                                </View>
+                              </Pressable>
+                            ) : null}
                           </View>
                           {j.removed.length > 0 ? (
                             <View style={{ marginTop: 12 }}>
@@ -1010,6 +1058,12 @@ export default function Chat() {
           />
         </View>
       </KeyboardAvoidingView>
+      <AddPhotosSheet
+        photos={addingJob ? notInDeck(addingJob) : null}
+        clientName={addingJob?.client.name ?? ''}
+        onAdd={(photos) => addingJob && addPhotos(addingJob.key, photos)}
+        onClose={() => setAddingTo(null)}
+      />
     </View>
   );
 }
