@@ -1,5 +1,5 @@
 import { Image } from 'expo-image';
-import { ArrowUp, X } from 'lucide-react-native';
+import { ArrowUp, AtSign, X } from 'lucide-react-native';
 import { useEffect } from 'react';
 import { type KeyboardTypeOptions, Pressable, Text, TextInput, View } from 'react-native';
 import Animated, { interpolateColor, useAnimatedStyle, useSharedValue, withSequence, withSpring, withTiming } from 'react-native-reanimated';
@@ -25,10 +25,14 @@ type Props = {
   onFocusChange?: (focused: boolean) => void;
   /** e.g. 'number-pad' while the assistant asks for a slide count. */
   keyboardType?: KeyboardTypeOptions;
+  /** Shows the @ button, which opens (or closes) the client list. */
+  onTag?: () => void;
+  /** The client list is open (the @ button shows as on). */
+  tagOpen?: boolean;
 };
 
 /** Message bar. The send button springs alive (colour + lift) once there is something to send. */
-export function Composer({ value, onChangeText, onSend, tagged = [], onClearTag, focused, placeholder, editable = true, autoFocus, onFocusChange, keyboardType = 'default' }: Props) {
+export function Composer({ value, onChangeText, onSend, tagged = [], onClearTag, focused, placeholder, editable = true, autoFocus, onFocusChange, keyboardType = 'default', onTag, tagOpen = false }: Props) {
   const ready = value.trim().length > 0 || tagged.length > 0;
   const live = useSharedValue(ready ? 1 : 0);
   const pop = useSharedValue(1);
@@ -72,7 +76,7 @@ export function Composer({ value, onChangeText, onSend, tagged = [], onClearTag,
         <TextInput
           value={value}
           onChangeText={(t) => onChangeText(t.slice(0, MAX_MESSAGE))}
-          placeholder={placeholder ?? 'Message… type @ to tag a client'}
+          placeholder={placeholder ?? 'Message… or tap @ to tag clients'}
           placeholderTextColor={colors.placeholder}
           maxLength={MAX_MESSAGE}
           editable={editable}
@@ -88,6 +92,24 @@ export function Composer({ value, onChangeText, onSend, tagged = [], onClearTag,
           className="flex-1 font-jk text-[15px] text-ink"
           style={{ paddingVertical: 0, outlineStyle: 'none' } as object}
         />
+        {onTag ? (
+          <Pressable
+            disabled={!editable}
+            onPress={() => {
+              haptic.select();
+              onTag();
+            }}
+            accessibilityRole="button"
+            accessibilityLabel={tagOpen ? 'Close the client list' : 'Tag clients'}
+            accessibilityState={{ expanded: tagOpen }}
+            hitSlop={6}
+            style={{ marginRight: 6 }}
+          >
+            <View style={{ width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center', backgroundColor: tagOpen ? colors.brand : colors.sky }}>
+              <AtSign size={19} color={tagOpen ? colors.white : colors.brand} strokeWidth={2.2} />
+            </View>
+          </Pressable>
+        ) : null}
         <Pressable
           disabled={!editable}
           onPress={() => {
