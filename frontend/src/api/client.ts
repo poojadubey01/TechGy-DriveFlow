@@ -23,6 +23,11 @@ export function hasToken() {
   return token !== null;
 }
 
+/** The sign-in header, for downloads that don't go through `api` (files). */
+export function authHeaders(): Record<string, string> {
+  return token ? { Authorization: `Bearer ${token}` } : {};
+}
+
 /** Called once when a signed-in request comes back 401 (session expired or revoked elsewhere). */
 export function setUnauthorizedHandler(handler: (() => void) | null) {
   onUnauthorized = handler;

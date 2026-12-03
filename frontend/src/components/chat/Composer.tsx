@@ -15,8 +15,9 @@ type Props = {
   value: string;
   onChangeText: (t: string) => void;
   onSend: () => void;
-  tagged?: Client;
-  onClearTag?: () => void;
+  /** Clients tagged with @ (one deck is made for each). */
+  tagged?: readonly Client[];
+  onClearTag?: (client: Client) => void;
   focused?: boolean;
   placeholder?: string;
   editable?: boolean;
@@ -27,8 +28,8 @@ type Props = {
 };
 
 /** Message bar. The send button springs alive (colour + lift) once there is something to send. */
-export function Composer({ value, onChangeText, onSend, tagged, onClearTag, focused, placeholder, editable = true, autoFocus, onFocusChange, keyboardType = 'default' }: Props) {
-  const ready = value.trim().length > 0 || tagged !== undefined;
+export function Composer({ value, onChangeText, onSend, tagged = [], onClearTag, focused, placeholder, editable = true, autoFocus, onFocusChange, keyboardType = 'default' }: Props) {
+  const ready = value.trim().length > 0 || tagged.length > 0;
   const live = useSharedValue(ready ? 1 : 0);
   const pop = useSharedValue(1);
 
@@ -51,13 +52,17 @@ export function Composer({ value, onChangeText, onSend, tagged, onClearTag, focu
 
   return (
     <View>
-      {tagged && (
-        <View className="mb-2 ml-2 flex-row items-center gap-2 self-start rounded-full bg-card py-1 pl-1 pr-2" style={{ boxShadow: shadow.soft }}>
-          <Image source={thumb(tagged.cover)} style={{ width: 24, height: 24, borderRadius: 12 }} contentFit="cover" accessible={false} />
-          <Text className="font-jk-semibold text-[13px] text-brand-deep">@{tagged.name}</Text>
-          <Pressable onPress={onClearTag} hitSlop={10} accessibilityRole="button" accessibilityLabel={`Remove ${tagged.name}`}>
-            <X size={14} color={colors.muted} strokeWidth={2.2} />
-          </Pressable>
+      {tagged.length > 0 && (
+        <View className="mb-2 ml-2 flex-row flex-wrap gap-2">
+          {tagged.map((c) => (
+            <View key={c.id} className="flex-row items-center gap-2 rounded-full bg-card py-1 pl-1 pr-2" style={{ boxShadow: shadow.soft }}>
+              <Image source={thumb(c.cover)} style={{ width: 24, height: 24, borderRadius: 12 }} contentFit="cover" accessible={false} />
+              <Text className="font-jk-semibold text-[13px] text-brand-deep">@{c.name}</Text>
+              <Pressable onPress={() => onClearTag?.(c)} hitSlop={10} accessibilityRole="button" accessibilityLabel={`Remove ${c.name}`}>
+                <X size={14} color={colors.muted} strokeWidth={2.2} />
+              </Pressable>
+            </View>
+          ))}
         </View>
       )}
       <View

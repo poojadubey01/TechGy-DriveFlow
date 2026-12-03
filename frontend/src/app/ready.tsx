@@ -24,6 +24,7 @@ import { useDeckSlides } from '@/data/deckEdits';
 import { getTemplate, useDeckTemplate } from '@/data/templates';
 import { useDeckRoute } from '@/hooks/useDeckRoute';
 import { downloadDeckPdf, downloadWithToast } from '@/lib/deckPdf';
+import { downloadDeckPptx, downloadPptxWithToast } from '@/lib/deckPptx';
 import { colors, fonts, glow, shadow } from '@/theme/tokens';
 import { FadeEdges } from '@/components/FadeEdges';
 
@@ -55,6 +56,7 @@ export default function Ready() {
 
   const download = (ready: () => void) =>
     downloadWithToast(() => downloadDeckPdf(client, slideList, { deck: deck.title, kind: deck.type, onReady: ready, brand: b, template, design: deck.design, sender: deck.sender }), setToast);
+  const powerPoint = (ready: () => void) => downloadPptxWithToast(() => downloadDeckPptx(deck, client.name, ready), setToast);
   const thumbs = slideList.slice(1, 4);
   const extra = slides - 1 - thumbs.length;
 
@@ -66,7 +68,7 @@ export default function Ready() {
         <TopBar
           title={client.name}
           caption={`${deck.type} · ${templateName}`}
-          right={<DeckMenu onDownload={download} onShare={() => setShareOpen(true)} onEdit={() => go('/edit-deck')} onTemplate={() => go('/templates')} />}
+          right={<DeckMenu onDownload={download} onPowerPoint={powerPoint} onShare={() => setShareOpen(true)} onEdit={() => go('/edit-deck')} onTemplate={() => go('/templates')} />}
         />
       </View>
 

@@ -10,10 +10,10 @@ import { colors, shadow } from '@/theme/tokens';
 
 import { PressableScale } from '../ui/PressableScale';
 
-type Props = { matches: readonly Client[]; highlightId?: string; onPick: (c: Client) => void };
+type Props = { matches: readonly Client[]; highlightId?: string; onPick: (c: Client) => void; /** Clients already tagged (changes the heading). */ taggedIds?: readonly string[] };
 
 /** The @ picker: a white sheet above the composer, filtered as you type. */
-export function MentionSheet({ matches, highlightId, onPick }: Props) {
+export function MentionSheet({ matches, highlightId, onPick, taggedIds = [] }: Props) {
   return (
     <Animated.View
       entering={enter.fade()}
@@ -22,7 +22,7 @@ export function MentionSheet({ matches, highlightId, onPick }: Props) {
     >
       <View className="rounded-[28px] bg-card px-3 pb-3 pt-4" style={{ boxShadow: shadow.lift }}>
       <View className="flex-row justify-between px-2 pb-3">
-        <Text className="font-jk-semibold text-[12px] uppercase tracking-[1.2px] text-muted">Tag a client</Text>
+        <Text className="font-jk-semibold text-[12px] uppercase tracking-[1.2px] text-muted">{taggedIds.length ? 'Tag another client' : 'Tag a client'}</Text>
         <Text className="font-jk text-[12px] text-muted">
           {matches.length} {matches.length === 1 ? 'client' : 'clients'}
         </Text>

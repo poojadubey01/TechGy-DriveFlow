@@ -17,6 +17,7 @@ import { useDeckSlides } from '@/data/deckEdits';
 import { getTemplate, useDeckTemplate } from '@/data/templates';
 import { useDeckRoute } from '@/hooks/useDeckRoute';
 import { downloadDeckPdf, downloadWithToast } from '@/lib/deckPdf';
+import { downloadDeckPptx, downloadPptxWithToast } from '@/lib/deckPptx';
 import { colors, shadow } from '@/theme/tokens';
 import { FadeEdges } from '@/components/FadeEdges';
 
@@ -54,6 +55,7 @@ export default function Preview() {
 
   const download = (ready: () => void) =>
     downloadWithToast(() => downloadDeckPdf(client, slides, { deck: deck.title, kind: deck.type, onReady: ready, brand: b, template, design: deck.design, sender: deck.sender }), setToast);
+  const powerPoint = (ready: () => void) => downloadPptxWithToast(() => downloadDeckPptx(deck, client.name, ready), setToast);
 
   const renderPage = ({ item, index }: { item: DeckSlide; index: number }) => (
     <View style={{ borderRadius: 14, boxShadow: shadow.card }} accessible accessibilityLabel={`Page ${index + 1}: ${item.title}`}>
@@ -84,6 +86,7 @@ export default function Preview() {
           right={
             <DeckMenu
               onDownload={download}
+              onPowerPoint={powerPoint}
               onShare={() => setShareOpen(true)}
               onEdit={() => router.push({ pathname: '/edit-deck', params: { deck: deck.id } })}
               onTemplate={() => router.push({ pathname: '/templates', params: { deck: deck.id } })}

@@ -1,3 +1,4 @@
+import JSZip from 'jszip';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { call, makeApp, newUser, type TestApp, withDrive } from './helpers.js';
@@ -126,6 +127,57 @@ describe('managing a deck', () => {
     const reset = await call(t.app, 'POST', `/decks/${id}/reset`, { token });
     expect(reset.body).toMatchObject({ slides: 12, edited: false });
     expect(reset.body.slideList[0].title).toBe('Tower B launch');
+  });
+
+  it('edits the design and every part of a slide: words, photos, layout, paragraph and facts', async () => {
+    const design = await call(t.app, 'PATCH', `/decks/${id}`, { token, body: { design: { palette: 'midnight', type: 'luxe' } } });
+    expect(design.status).toBe(200);
+    expect(design.body).toMatchObject({ title: 'Tower B launch', template: 'split', design: { palette: 'midnight', type: 'luxe' } });
+    expect((await call(t.app, 'PATCH', `/decks/${id}`, { token, body: { design: { palette: 'neon', type: 'luxe' } } })).status).toBe(400);
+    expect((await call(t.app, 'PATCH', `/decks/${id}`, { token, body: { design: null } })).body.design).toBeNull();
+
+    const d = (await call(t.app, 'GET', `/decks/${id}`, { token })).body;
+    // Any photo from the client's folder can go on a slide, not only the ones the deck was built from.
+    const gallery = (await call(t.app, 'GET', `/clients/${clients.byName('Reliance Elysium').id}`, { token })).body.photos.map((p: { id: string }) => p.id);
+    const slides = [
+      { photoId: d.slideList[0].photoId, title: 'ignored', caption: 'Tower B, ready in 2027' },
+      { photoId: gallery[6], title: 'About the towers', layout: 'text', body: 'Two towers by the lake.', facts: [{ label: 'Homes', value: '240' }] },
+      { photoId: gallery[1], photo2Id: gallery[2], title: 'Kitchen and dining', caption: 'Open plan', layout: 'pair' },
+      { photoId: gallery[3], title: 'Thank you', caption: 'Call me for a site visit.', layout: 'closing' },
+    ];
+    const saved = await call(t.app, 'PUT', `/decks/${id}/slides`, { token, body: { slides } });
+    expect(saved.status).toBe(200);
+    expect(saved.body.slideList).toMatchObject([
+      { title: 'Tower B launch', caption: 'Tower B, ready in 2027' },
+      { photoId: gallery[6], layout: 'text', body: 'Two towers by the lake.', facts: [{ label: 'Homes', value: '240' }] },
+      { layout: 'pair', photo2: { photoId: gallery[2] } },
+      { title: 'Thank you', layout: 'closing' },
+    ]);
+  });
+
+  it('downloads the deck as an editable PowerPoint file', async () => {
+    await call(t.app, 'PATCH', `/decks/${id}`, { token, body: { design: { palette: 'ivory', type: 'classic' } } });
+    const res = await call(t.app, 'GET', `/decks/${id}/pptx`, { token });
+    expect(res.status).toBe(200);
+    expect(res.headers['content-type']).toBe('application/vnd.openxmlformats-officedocument.presentationml.presentation');
+    expect(String(res.headers['content-disposition'])).toContain('Reliance Elysium - Tower B launch.pptx');
+    expect(res.raw.subarray(0, 2).toString()).toBe('PK');
+
+    const zip = await JSZip.loadAsync(res.raw);
+    const slideFiles = Object.keys(zip.files).filter((f) => /^ppt\/slides\/slide\d+\.xml$/.test(f));
+    expect(slideFiles).toHaveLength(4);
+    const xml = async (n: number) => zip.file(`ppt/slides/slide${n}.xml`)!.async('string');
+    // Text is real, editable text in the deck's fonts; photos are real pictures.
+    expect(await xml(1)).toContain('Tower B launch');
+    expect(await xml(1)).toContain('Playfair Display');
+    expect(await xml(2)).toContain('Two towers by the lake.');
+    expect(await xml(2)).toContain('240');
+    expect(await xml(4)).toContain('Thank you');
+    expect(await xml(4)).toContain('GET IN TOUCH');
+    expect(Object.keys(zip.files).filter((f) => f.startsWith('ppt/media/')).length).toBeGreaterThanOrEqual(4);
+
+    const stranger = (await newUser(t)).token;
+    expect((await call(t.app, 'GET', `/decks/${id}/pptx`, { token: stranger })).status).toBe(404);
   });
 
   it('keeps other people out', async () => {
