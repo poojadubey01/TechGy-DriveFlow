@@ -26,6 +26,7 @@ import { firstName, initials, useSession } from '@/data/session';
 import { enter } from '@/theme/motion';
 import { colors, fonts, glow, shadow } from '@/theme/tokens';
 import { FadeEdges } from '@/components/FadeEdges';
+import { TightLines } from '@/components/TightLines';
 
 /** Good morning / afternoon / evening by the phone's clock. */
 function greeting() {
@@ -91,12 +92,7 @@ export default function Home() {
             {greeting()}{firstName(user) ? `, ${firstName(user)}` : ''}
           </Animated.Text>
           <View className="mt-1.5 flex-row items-start justify-between">
-            <Animated.Text
-              accessibilityRole="header"
-              style={{ fontFamily: fonts.semibold, fontSize: 37, lineHeight: 42, letterSpacing: -1.2, color: colors.ink }}
-            >
-              Who are we{'\n'}creating for?
-            </Animated.Text>
+            <TightLines lines={['Who are we', 'creating for?']} size={37} lineHeight={42} style={{ fontFamily: fonts.semibold, letterSpacing: -1.2, color: colors.ink }} />
             <View className="mt-2 h-[30px] justify-center rounded-full bg-brand px-3.5">
               <Text className="font-jk-semibold text-[13px] text-white">{clients.length} {clients.length === 1 ? 'client' : 'clients'}</Text>
             </View>

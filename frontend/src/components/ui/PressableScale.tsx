@@ -1,16 +1,15 @@
-import type { ReactNode } from 'react';
+import { type ReactNode, useState } from 'react';
 import { Pressable, type StyleProp, View, type ViewStyle } from 'react-native';
-import Animated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
+import Animated from 'react-native-reanimated';
 
 import { haptic } from '@/hooks/haptics';
-import { spring } from '@/theme/motion';
 
 type Feedback = keyof typeof haptic | 'none';
 
 export type PressableScaleProps = {
   children: ReactNode;
   onPress?: () => void;
-  /** Scale while held (0.96 default). */
+  /** Scale while held (0.97 default). */
   scaleTo?: number;
   feedback?: Feedback;
   disabled?: boolean;
@@ -27,8 +26,11 @@ export type PressableScaleProps = {
 };
 
 /**
- * Spring-press micro-interaction with haptics.
- * The scale runs on the UI thread; the surface is a plain View so NativeWind classes always apply.
+ * Press micro-interaction with haptics: the surface eases down while held.
+ * The scale is a CSS transition (Reanimated), run on the UI thread. Screens hold dozens of these, and
+ * a shared value plus an animated style for each one cost real time when a screen opens (Profile took
+ * over 50% longer to appear); a transition costs next to nothing until it is pressed. The surface is a
+ * plain View so NativeWind classes always apply.
  */
 export function PressableScale({
   children,
@@ -45,8 +47,7 @@ export function PressableScale({
   containerStyle,
   hitSlop = 6,
 }: PressableScaleProps) {
-  const scale = useSharedValue(1);
-  const animated = useAnimatedStyle(() => ({ transform: [{ scale: scale.value }] }));
+  const [down, setDown] = useState(false);
 
   return (
     <Pressable
@@ -57,18 +58,14 @@ export function PressableScale({
       accessibilityRole={accessibilityRole}
       accessibilityLabel={accessibilityLabel}
       accessibilityState={{ disabled, ...accessibilityState }}
-      onPressIn={() => {
-        scale.set(withSpring(scaleTo, spring.press));
-      }}
-      onPressOut={() => {
-        scale.set(withSpring(1, spring.press));
-      }}
+      onPressIn={() => setDown(true)}
+      onPressOut={() => setDown(false)}
       onPress={() => {
         if (feedback !== 'none') haptic[feedback]();
         onPress?.();
       }}
     >
-      <Animated.View style={animated}>
+      <Animated.View style={{ transform: [{ scale: down ? scaleTo : 1 }], transitionProperty: 'transform', transitionDuration: 160, transitionTimingFunction: 'ease-out' }}>
         <View className={className} style={[disabled ? { opacity: 0.5 } : null, style]}>
           {children}
         </View>

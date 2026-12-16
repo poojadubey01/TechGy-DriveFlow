@@ -1,6 +1,6 @@
 import { Asset as ExpoAsset } from 'expo-asset';
 
-import { api } from '@/api/client';
+import { api } from '@/api/client'
 import { apiUrl } from '@/api/config';
 import type { ApiClientDetail, ApiClientSummary, ApiPhoto } from '@/api/types';
 
@@ -140,11 +140,11 @@ export function resetClients() {
 }
 
 export function useClients(): readonly Client[] {
-  return store.use().list;
+  return store.use((s) => s.list);
 }
 
 export function useClientsStatus() {
-  return store.use().status;
+  return store.use((s) => s.status);
 }
 
 const first = (id: string | string[] | undefined) => (Array.isArray(id) ? id[0] : id);
@@ -324,6 +324,12 @@ export type DeckSlide = {
 /** How many different photos a deck's slides show (a pair slide shows two). */
 export function photosIn(slides: readonly DeckSlide[]): number {
   return new Set(slides.flatMap((s) => (s.source2 ? [s.source.id, s.source2.id] : [s.source.id]))).size;
+}
+
+/** "Luxury villas · 3 photos", or just "3 photos" when the client has no description. */
+export function clientLine(client: Pick<Client, 'meta' | 'photos'>) {
+  const photos = `${client.photos} ${client.photos === 1 ? 'photo' : 'photos'}`;
+  return client.meta.trim() ? `${client.meta.trim()} · ${photos}` : photos;
 }
 
 /** Default name for a new deck, e.g. "Residential tower proposal". */

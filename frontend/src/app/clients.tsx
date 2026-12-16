@@ -8,7 +8,7 @@ import { FilterPills, PageShell } from '@/components/PageShell';
 import { LoadFailed } from '@/components/LoadFailed';
 import { PressableScale } from '@/components/ui/PressableScale';
 import { useDecks } from '@/data/app';
-import { type Client, loadClients, thumb, useClients, useClientsStatus } from '@/data/clients';
+import { type Client, clientLine, loadClients, thumb, useClients, useClientsStatus } from '@/data/clients';
 import { colors, shadow } from '@/theme/tokens';
 
 const FILTERS = ['All', 'Villas', 'Towers', 'Communities'] as const;
@@ -28,7 +28,7 @@ function ClientRow({ c }: { c: Client }) {
     <PressableScale
       onPress={() => router.push({ pathname: '/client/[id]', params: { id: c.id } })}
       scaleTo={0.98}
-      accessibilityLabel={`${c.name}, ${c.meta}, ${c.photos} photos. Open client`}
+      accessibilityLabel={`${c.name}, ${clientLine(c)}. Open client`}
       style={{ borderRadius: 22, backgroundColor: colors.card, boxShadow: shadow.soft, padding: 12, flexDirection: 'row', alignItems: 'center', gap: 12 }}
     >
       <Image source={thumb(c.cover)} style={{ width: 58, height: 58, borderRadius: 16 }} contentFit="cover" accessible={false} />
@@ -37,7 +37,7 @@ function ClientRow({ c }: { c: Client }) {
           {c.name}
         </Text>
         <Text className="mt-0.5 font-jk text-[13px] text-muted" numberOfLines={1}>
-          {c.meta} · {c.photos} {c.photos === 1 ? 'photo' : 'photos'}
+          {clientLine(c)}
         </Text>
         <Text className="mt-1 font-jk text-[12px] text-brand-deep" numberOfLines={1}>
           {last ? `Last deck: ${last.type.toLowerCase()} · ${last.when}` : 'No decks yet'}

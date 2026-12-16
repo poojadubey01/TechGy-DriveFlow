@@ -79,7 +79,7 @@ export default function ClientDetails() {
           <LinearGradient colors={['rgba(20,30,120,0.35)', 'rgba(20,30,120,0)']} style={{ position: 'absolute', left: 0, right: 0, top: 0, height: 120 }} />
           <LinearGradient colors={['rgba(31,55,255,0)', 'rgba(31,55,255,0.8)']} style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: heroH * 0.6 }} />
           <View className="absolute bottom-6 left-5 right-5">
-            <Text className="font-jk-semibold text-[12px] uppercase tracking-[1.4px] text-white/90">{client.meta}</Text>
+            {client.meta.trim() ? <Text className="font-jk-semibold text-[12px] uppercase tracking-[1.4px] text-white/90">{client.meta}</Text> : null}
             <Text accessibilityRole="header" style={{ fontFamily: fonts.semibold, fontSize: 32, lineHeight: 38, letterSpacing: -0.8, color: colors.white, marginTop: 2 }}>
               {client.name}
             </Text>

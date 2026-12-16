@@ -1,5 +1,6 @@
 import { router } from 'expo-router';
 import { Ellipsis, Eye } from 'lucide-react-native';
+import { memo } from 'react';
 import { Pressable, Text, View } from 'react-native';
 
 
@@ -17,7 +18,7 @@ import { PressableScale } from './ui/PressableScale';
  * has opened it. Used in My decks (grid), Home (recent decks) and Client details.
  * The ••• button sits next to the card (not inside it) so screen readers can reach both.
  */
-export function DeckCard({ deck, width, onMore }: { deck: Deck; width: number; onMore?: () => void }) {
+export const DeckCard = memo(function DeckCard({ deck, width, onMore }: { deck: Deck; width: number; onMore?: () => void }) {
   const client = deckClient(deck);
   const template = useDeckTemplate(deck.id);
   const brand = useBrand();
@@ -86,4 +87,4 @@ export function DeckCard({ deck, width, onMore }: { deck: Deck; width: number; o
       ) : null}
     </View>
   );
-}
+});
