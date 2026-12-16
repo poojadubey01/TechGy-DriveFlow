@@ -106,11 +106,11 @@ export function deckClient(deck: Deck, client?: Client): Client {
 }
 
 export function useDecks(): readonly Deck[] {
-  return decks.use().list;
+  return decks.use((s) => s.list);
 }
 
 export function useDecksStatus() {
-  return decks.use().status;
+  return decks.use((s) => s.status);
 }
 
 const first = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
@@ -247,5 +247,5 @@ export function useNotifications() {
 }
 
 export function useUnreadCount(): number {
-  return notes.use().unread;
+  return notes.use((s) => s.unread);
 }

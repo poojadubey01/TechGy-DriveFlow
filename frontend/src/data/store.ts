@@ -1,6 +1,42 @@
 import { useSyncExternalStore } from 'react';
 
-/** A tiny shared store: components read it with `use()` and re-render when it changes. */
+const isPlain = (v: unknown): v is Record<string, unknown> =>
+  typeof v === 'object' && v !== null && (Object.getPrototypeOf(v) === Object.prototype || Object.getPrototypeOf(v) === null);
+
+/**
+ * `next`, but reusing every part of `prev` that is equal to it (arrays and plain objects are
+ * compared by content). An unchanged state comes back as `prev` itself, and an unchanged deck in
+ * a changed list keeps its old object, so memoised components showing it don't re-render.
+ */
+export function share<T>(prev: T, next: T): T {
+  if (Object.is(prev, next)) return prev;
+  if (Array.isArray(prev) && Array.isArray(next)) {
+    let same = prev.length === next.length;
+    const out = next.map((v, i) => {
+      const r = i < prev.length ? share(prev[i], v) : v;
+      if (r !== prev[i]) same = false;
+      return r;
+    });
+    return (same ? prev : out) as T;
+  }
+  if (isPlain(prev) && isPlain(next)) {
+    const keys = Object.keys(next);
+    let same = keys.length === Object.keys(prev).length;
+    const out: Record<string, unknown> = {};
+    for (const k of keys) {
+      const r = k in prev ? share(prev[k], next[k]) : next[k];
+      if (r !== prev[k] || !(k in prev)) same = false;
+      out[k] = r;
+    }
+    return (same ? prev : out) as T;
+  }
+  return next;
+}
+
+/**
+ * A tiny shared store. Components read it with `use()`, or a part of it with `use(pick)`, and
+ * re-render only when what they read changes. Setting a state equal to the current one is a no-op.
+ */
 export function createStore<T>(initial: T) {
   let state = initial;
   const listeners = new Set<() => void>();
@@ -11,20 +47,27 @@ export function createStore<T>(initial: T) {
       listeners.delete(l);
     };
   };
+  const notify = () => listeners.forEach((l) => l());
+  function use(): T;
+  function use<P>(pick: (state: T) => P): P;
+  function use<P>(pick?: (state: T) => P): T | P {
+    const read: () => T | P = pick ? () => pick(state) : get;
+    return useSyncExternalStore(subscribe, read, read);
+  }
   return {
     get,
     subscribe,
     set(next: T | ((prev: T) => T)) {
-      const value = typeof next === 'function' ? (next as (prev: T) => T)(state) : next;
-      if (Object.is(value, state)) return;
+      const value = share(state, typeof next === 'function' ? (next as (prev: T) => T)(state) : next);
+      if (value === state) return;
       state = value;
-      listeners.forEach((l) => l());
+      notify();
     },
     reset() {
       state = initial;
-      listeners.forEach((l) => l());
+      notify();
     },
-    use: () => useSyncExternalStore(subscribe, get, get),
+    use,
   };
 }
 

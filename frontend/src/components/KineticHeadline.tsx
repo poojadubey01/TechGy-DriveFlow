@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect } from 'react';
 import { Text, View } from 'react-native';
 import Animated, {
   interpolate,
@@ -11,6 +11,8 @@ import Animated, {
 
 import { spring } from '@/theme/motion';
 import { colors, fonts } from '@/theme/tokens';
+
+import { useTightLines } from './TightLines';
 
 type Props = {
   lines: readonly string[];
@@ -61,22 +63,17 @@ type LineProps = {
 
 /**
  * Big headline whose lines rise and fade in, one after another, set tighter than the font's own
- * line height. Android cuts off descenders (the "g" in "Tag.") both at a text's lineHeight and at
- * the edge of any box they hang out of. So each line keeps the text's natural height and is pulled
- * in by half the difference at the top and bottom, which puts the letters exactly where a tight
- * lineHeight would. The headline's own padding holds what the first and last lines give back, so
- * nothing hangs out of it either.
+ * line height without cutting off descenders (the "g" in "Tag."): see useTightLines.
  */
 export function KineticHeadline({ lines, size = 68, lineHeight = 70, delay = 250, color = colors.ink }: Props) {
-  const [natural, setNatural] = useState(Math.round(size * 1.27));
-  const trim = Math.max(0, (natural - lineHeight) / 2);
+  const { trim, onHeight, outer } = useTightLines(size, lineHeight);
   return (
     <View
       accessible
       focusable={false}
       accessibilityRole="header"
       accessibilityLabel={lines.join(' ')}
-      style={{ paddingVertical: trim, marginVertical: -trim }}
+      style={outer}
     >
       {lines.map((l, i) => (
         <Line
@@ -86,7 +83,7 @@ export function KineticHeadline({ lines, size = 68, lineHeight = 70, delay = 250
           size={size}
           lineHeight={lineHeight}
           trim={trim}
-          onHeight={(h) => setNatural((n) => (Math.abs(n - h) < 0.5 ? n : h))}
+          onHeight={onHeight}
           delay={delay}
           color={color}
         />

@@ -2,7 +2,7 @@ import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Text, View } from 'react-native';
 
-import { type Client, thumb } from '@/data/clients';
+import { type Client, clientLine, thumb } from '@/data/clients';
 import { cardGradients, shadow } from '@/theme/tokens';
 
 import { PressableScale } from './ui/PressableScale';
@@ -16,7 +16,7 @@ export function ClientCard({ client, index, onPress }: Props) {
     <PressableScale
       onPress={onPress}
       scaleTo={0.97}
-      accessibilityLabel={`${client.name}, ${client.meta}, ${client.photos} photos`}
+      accessibilityLabel={`${client.name}, ${clientLine(client)}`}
       style={{ borderRadius: 24, boxShadow: index === 0 ? shadow.brandSoft : shadow.card }}
     >
       <LinearGradient
@@ -30,9 +30,11 @@ export function ClientCard({ client, index, onPress }: Props) {
           <Text className="font-jk-semibold text-[16px] text-white" numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>
             {client.name}
           </Text>
-          <Text className="font-jk text-[13px] text-white/75" numberOfLines={1}>
-            {client.meta}
-          </Text>
+          {client.meta.trim() ? (
+            <Text className="font-jk text-[13px] text-white/75" numberOfLines={1}>
+              {client.meta}
+            </Text>
+          ) : null}
         </View>
         <View className="h-[32px] justify-center rounded-full border-[1.5px] border-white/70 px-3">
           <Text className="font-jk-semibold text-[12px] text-white">{client.photos} {client.photos === 1 ? 'photo' : 'photos'}</Text>

@@ -4,7 +4,7 @@ import { Check } from 'lucide-react-native';
 import { ScrollView, Text, View } from 'react-native';
 import Animated, { FadeOut, ReduceMotion } from 'react-native-reanimated';
 
-import { type Client, thumb } from '@/data/clients';
+import { type Client, clientLine, thumb } from '@/data/clients';
 import { enter } from '@/theme/motion';
 import { colors, shadow } from '@/theme/tokens';
 
@@ -70,7 +70,7 @@ export function MentionSheet({ matches, taggedIds, onToggle, onDone, max, maxLis
                           {c.name}
                         </Text>
                         <Text className="font-jk text-[12px] text-white/75" numberOfLines={1}>
-                          {c.meta} · {c.photos} photos
+                          {clientLine(c)}
                         </Text>
                       </View>
                       <View style={{ width: 26, height: 26, borderRadius: 13, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.white }}>
@@ -85,7 +85,7 @@ export function MentionSheet({ matches, taggedIds, onToggle, onDone, max, maxLis
                           {c.name}
                         </Text>
                         <Text className="font-jk text-[12px] text-muted" numberOfLines={1}>
-                          {c.meta} · {c.photos} photos
+                          {clientLine(c)}
                         </Text>
                       </View>
                       <View style={{ width: 26, height: 26, borderRadius: 13, borderWidth: 2, borderColor: colors.edge }} />
